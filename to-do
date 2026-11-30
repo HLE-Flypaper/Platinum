@@ -1,1 +1,24 @@
-# 
+# To Do
+
+Small list of potential features
+
+- Rename all features
+Because the AI-generated names are not to my likings
+
+- Rewrite all descriptions
+Because the AI-generated descriptions are not to my likings
+
+- Rank dets checker
+STATUS: In the works
+
+- Money dets checker
+STATUS: shouldn't be too hard to make once rank dets checker is out 
+
+- Online leden hunt
+The big one. I want this one to work properly and consistently. 
+Current issues maainly involve familie aandelen checks, so I'll
+have to find a way around that
+
+- BV notifications
+So you don't get ripped with tons of cash money
+
