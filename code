@@ -15,6 +15,7 @@
 // @grant        GM_addStyle
 // @grant        GM_registerMenuCommand
 // @grant        GM_unregisterMenuCommand
+// @grant        window.focus
 // @run-at       document-end
 // ==/UserScript==
 
@@ -744,39 +745,47 @@
       }
     };
   })();
-  /* ---------- Module 4: Ghostduik ---------- */
+   /* ---------- Module 4: Ghostduik ---------- */
   const ghostModule = (() => {
-    const KEY_SET = 'ghostSettings';   // { bedrag }
+    const KEY_SET = 'ghostSettings';   // { bedrag, handmatig }
     const KEY_TRIG = 'ghostTrigger';
-    const KEY_PING = 'ghostPing';      // "is er een bank-tab?"
-    const KEY_PONG = 'ghostPong';      // antwoord van een bank-tab
+    const KEY_MANUAL = 'ghostManual';
+    const KEY_PING = 'ghostPing';
+    const KEY_PONG = 'ghostPong';
     const KEY_OPEN = 'ghostOpening';
     const KEY_CLAIM = 'ghostClaim';
-    const MIN_MS = 30, MAX_MS = 80;    // vertraging: 30 t/m 79 ms
-    const STALE = 1500;                // oudere signalen negeren
+    const MIN_MS = 30, MAX_MS = 80;
+    const STALE = 1500;
     let listenerId = null;
+    let manualListenerId = null;
+    let pingListenerId = null;
     let cleanups = [];
     let laatste = 0;
-    let pingListenerId = null;
     let bezig = false;
-    let laatsteId = null;   // laatste signaal dat deze pagina al verwerkt heeft
-    let autoTab = false;   // deze pagina is door de toolkit geopend
+    let laatsteId = null;
+    let autoTab = false;
 
-    const loadSet = () => Object.assign({ bedrag: '' }, GM_getValue(KEY_SET, {}) || {});
+    const loadSet = () => Object.assign({ bedrag: '', handmatig: false }, GM_getValue(KEY_SET, {}) || {});
 
     /* ---------- Zender: onderduiken.php ---------- */
     function zend() {
       const nu = Date.now();
-      if (nu - laatste < 500) return;            // klik + submit niet dubbel tellen
+      if (nu - laatste < 500) return;
       const btn = document.getElementById('od-btn');
       if (btn && btn.disabled) return;
       const uur = document.getElementById('od-uur');
       const gratis = document.getElementById('od-gratis');
       const gekozen = (uur && uur.value.trim() !== '') || (gratis && gratis.value === '1');
       if (!gekozen) return;
-      const bedrag = (loadSet().bedrag || '').trim();
+      const set = loadSet();
+      const bedrag = (set.bedrag || '').trim();
       if (!bedrag) return;
       laatste = nu;
+
+      if (set.handmatig) {
+        GM_setValue(KEY_MANUAL, { t: nu, bedrag, id: nu + '-' + Math.random() });
+        return;
+      }
       GM_setValue(KEY_TRIG, { t: nu, bedrag, id: nu + '-' + Math.random() });
     }
 
@@ -794,7 +803,6 @@
       });
     }
 
-    /* Tabblad sluiten op een vast tijdstip (overleeft een paginaherlaad via sessionStorage) */
     function planSluiten(at) {
       const t = setTimeout(() => {
         try { sessionStorage.removeItem('ghostCloseAt'); } catch (e) {}
@@ -803,13 +811,33 @@
       cleanups.push(() => clearTimeout(t));
     }
 
-    /* ---------- Ontvanger: bank.php ---------- */
+    /* ---------- Handmatige modus: klaarzetten, jij klikt zelf ---------- */
+    function voorbereid(m) {
+      if (!m || Date.now() - m.t > STALE) return;
+      const form = document.querySelector('form[data-bnk-over]');
+      if (!form) return;
+      const radio = form.querySelector('input[name="waarheen"][value="fam"]');
+      const inBedrag = form.querySelector('[name="amount_send"]');
+      const knop = form.querySelector('button[name="verstuur"]');
+      if (!radio || !inBedrag || !knop) return;
+
+      radio.click();
+      inBedrag.value = m.bedrag;
+      inBedrag.dispatchEvent(new Event('input', { bubbles: true }));
+      inBedrag.dispatchEvent(new Event('change', { bubbles: true }));
+      knop.scrollIntoView({ block: 'center' });
+      knop.focus({ preventScroll: true });
+      knop.style.outline = '3px solid #0f0';
+      try { window.focus(); } catch (e) {}
+    }
+
+    /* ---------- Automatische modus ---------- */
     function verwerk(trig) {
       if (!trig || Date.now() - trig.t > STALE) return;
-      if (laatsteId === trig.id) return;              // deze pagina heeft dit signaal al gehad
+      if (laatsteId === trig.id) return;
       laatsteId = trig.id;
       const claim = GM_getValue(KEY_CLAIM, null);
-      if (claim && claim.id === trig.id) return;      // al door een andere bank-pagina opgepakt
+      if (claim && claim.id === trig.id) return;
       GM_setValue(KEY_CLAIM, { id: trig.id });
       console.log('[Ghostduik] verwerk', trig.id);
 
@@ -819,14 +847,6 @@
       const inBedrag = form.querySelector('[name="amount_send"]');
       const knop = form.querySelector('button[name="verstuur"]');
       if (!radio || !inBedrag || !knop) return;
-
-      /* Door de toolkit geopend? Dan onthouden we dat voor de rest van dit tabblad */
-      try {
-        if (location.hash === '#ghostauto') sessionStorage.setItem('ghostAuto', '1');
-        autoTab = sessionStorage.getItem('ghostAuto') === '1';
-        const sluitOp = Number(sessionStorage.getItem('ghostCloseAt') || 0);
-        if (autoTab && sluitOp) planSluiten(sluitOp);   // na de herlaad: afronden
-      } catch (e) {}
 
       const delay = MIN_MS + Math.floor(Math.random() * (MAX_MS - MIN_MS));
       const doel = trig.t + delay;
@@ -846,19 +866,18 @@
 
       try { form.requestSubmit(knop); } catch (e) { knop.click(); }
     }
+
     function initOntvanger() {
       const form = document.querySelector('form[data-bnk-over]');
       if (!form) return;
 
-      /* Door de toolkit geopend? Dan onthouden we dat voor de rest van dit tabblad */
       try {
         if (location.hash === '#ghostauto') sessionStorage.setItem('ghostAuto', '1');
         autoTab = sessionStorage.getItem('ghostAuto') === '1';
         const sluitOp = Number(sessionStorage.getItem('ghostCloseAt') || 0);
-        if (autoTab && sluitOp) planSluiten(sluitOp);   // na de herlaad: afronden
+        if (autoTab && sluitOp) planSluiten(sluitOp);
       } catch (e) {}
 
-      /* Tweede submit binnen 3 seconden blokkeren */
       let slot = 0;
       const guard = e => {
         const nu = Date.now();
@@ -877,12 +896,17 @@
         if (!remote || !nieuw) return;
         verwerk(nieuw);
       });
+      manualListenerId = GM_addValueChangeListener(KEY_MANUAL, (n, o, nieuw, remote) => {
+        if (!remote || !nieuw) return;
+        voorbereid(nieuw);
+      });
       initPingAntwoord();
     }
 
     /* ---------- Bank-tab openen als er nog geen is ---------- */
     function zorgBankTab() {
       if (bezig) return;
+      if (Date.now() - (GM_getValue(KEY_OPEN, 0) || 0) < 20000) return;
       bezig = true;
       const id = Date.now() + '-' + Math.random();
       let gevonden = false;
@@ -900,7 +924,6 @@
       }, 700);
     }
 
-    /* Bank-tab antwoordt op een ping */
     function initPingAntwoord() {
       pingListenerId = GM_addValueChangeListener(KEY_PING, (n, o, nieuw, remote) => {
         if (!remote || !nieuw) return;
@@ -908,30 +931,43 @@
         GM_setValue(KEY_PONG, { id: nieuw.id, t: Date.now() });
       });
     }
+
     /* ---------- Submenu ---------- */
     function buildMenu(c) {
       c.innerHTML = `
         <label class="tk-veld">Bedrag naar familie (bv. 250k, 2,5m, 1mld)
           <input type="text" class="tk-in" data-f="bedrag" data-nodraft="1" autocomplete="off" spellcheck="false">
         </label>
+        <label class="tk-veld" style="color:#eee">
+          <input type="checkbox" data-f="handmatig"> Handmatig bevestigen (bank-tab komt naar voren, jij klikt)
+        </label>
         <div class="tk-sub-rij">
           <span class="tk-msg" data-f="msg"></span>
         </div>
-        <div class="tk-hint">Houd een tabblad open op de bank (bank.php). Zodra je op "Duik onder" drukt, wordt dit bedrag naar je familie gestuurd. Let op: 10% transactiekosten.</div>`;
+        <div class="tk-hint">Automatisch: de bank-tab verstuurt zelf. Handmatig: bij "Duik onder" wordt de bank-tab klaargezet en naar voren gehaald. Let op: 10% transactiekosten.</div>`;
       const inB = c.querySelector('[data-f="bedrag"]');
+      const cb = c.querySelector('[data-f="handmatig"]');
       const msg = c.querySelector('[data-f="msg"]');
-      inB.value = loadSet().bedrag;
-      let wacht = null;
-      inB.addEventListener('input', () => {
-        GM_setValue(KEY_SET, { bedrag: inB.value.trim() });
+      const set = loadSet();
+      inB.value = set.bedrag;
+      cb.checked = !!set.handmatig;
+
+      const save = () => {
+        GM_setValue(KEY_SET, { bedrag: inB.value.trim(), handmatig: cb.checked });
         msg.textContent = 'Opgeslagen';
         msg.style.color = '#0f0';
+      };
+      cb.addEventListener('change', save);
+
+      let wacht = null;
+      inB.addEventListener('input', () => {
+        save();
         clearTimeout(wacht);
         wacht = setTimeout(() => {
           if (inB.value.trim() && settings.ghost && !allesUit) zorgBankTab();
         }, 700);
       });
-}
+    }
 
     return {
       id: 'ghost',
@@ -948,6 +984,7 @@
         cleanups.forEach(f => { try { f(); } catch (e) {} });
         cleanups = [];
         if (listenerId !== null) { try { GM_removeValueChangeListener(listenerId); } catch (e) {} listenerId = null; }
+        if (manualListenerId !== null) { try { GM_removeValueChangeListener(manualListenerId); } catch (e) {} manualListenerId = null; }
         if (pingListenerId !== null) { try { GM_removeValueChangeListener(pingListenerId); } catch (e) {} pingListenerId = null; }
       }
     };
