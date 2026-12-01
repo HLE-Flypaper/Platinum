@@ -1,6 +1,6 @@
 # List of all updates, newest at the top
 
-## Versioon 0.3
+## Version 0.3
 - Added checks to Groene Grenspolitie
 - Fixed JTR countdowns overlapping
 - Added Ghostduik module
