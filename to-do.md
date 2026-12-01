@@ -2,59 +2,59 @@
 
 Small list of potential features
 
-- Rank dets checker
+### Rank dets checker
 STATUS: In the works
 
-- Money dets checker
+### Money dets checker
 STATUS: shouldn't be too hard to make once rank dets checker is out 
 
-- Online leden hunt
+### Online leden hunt
 The big one. I want this one to work properly and consistently. 
 Current issues maainly involve familie aandelen checks, so I'll
 have to find a way around that
 
-- Profielhunt
+### Profielhunt
 Much easier, but still the issue of familie aandelen
 not working properly
 
-- BV notifications
+### BV notifications
 So you don't get ripped with tons of cash money
 
-- Rank-up calculator
+### Rank-up calculator
 So you don't waste unneccessary stuff to get to a higher rank
 
-- Settings menu
+### Settings menu
 Different menu colouring, copyright, etc.
 
-- Counter checker
+### Counter checker
 So you don't miss when you're being hunted yourself
 
-- Uitlegmenu om zelfs noobs de tabs te laten begrijpen
+### Uitlegmenu om zelfs noobs de tabs te laten begrijpen
 Of in een apart papiertje, of kijken of je dit in het menu zelf verwerkt kan krijgen
 
-- JTR ook achter contant op profiel?
+### JTR ook achter contant op profiel?
 Weet niet in hoeverre dit nodig is, maar zou leuk kunnen zijn
 
-- Snelle bank knop
+### Snelle bank knop
 Zodat je niet twee keer op een knop hoeft te drukken als je ineens veel contant hebt
 
-- Snel bv huren
+### Snel bv huren
 Zodat je niet twee keer op een knop hoeft te drukken als je ineens bv moet huren
 
-- Snel duiken
+### Snel duiken
 Weet niet of dit mogelijk is 
 
-- Ghostduik
+### Ghostduik
 Automatisch een getal erbij vanaf trekken (naar familie sturen, casino) als je op onderduiken drukt. Wel zorgen voor een kleine
 delay, zodat het wel op twee klikjes lijkt. 
 
-- Moordwinkel checker
+### Moordwinkel checker
 Waarschuwing bij Groene Grenspolitie bijvoegen als deze incompleet is
 
-- Plattegrond recentheid checker
+### Plattegrond recentheid checker
 Je weet maar nooit of dit is hoe het werkt
 
-- Spion countdown
+### Spion countdown
 Zodat je op het laatst mogelijke moment klikt
 
 - Moord countdown
