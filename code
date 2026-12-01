@@ -345,6 +345,7 @@
       name: 'Jack The Ripper',
       desc: 'Toont countdown van beveiliging achter contant',
       default: false,
+      runOn: /\/list\.php$/i,   // draait alleen op de ledenlijst, menu blijft overal zichtbaar
       buildMenu,
       onMenuToggle(open) {
         if (menuTimer) { clearInterval(menuTimer); menuTimer = null; }
@@ -678,12 +679,15 @@
     }
   }
 
-  // Modules met een "pages"-lijst draaien en tonen alleen op die pagina's
+   // Modules met een "pages"-lijst draaien en tonen alleen op die pagina's
   const opPagina = m => !m.pages || m.pages.includes(location.pathname.toLowerCase());
+
+  // Modules met "runOn" (regex) tonen overal in het menu, maar draaien alleen op matchende pagina's
+  const magDraaien = m => opPagina(m) && (!m.runOn || m.runOn.test(location.pathname));
 
   function applyAll() {
     if (killed) return;
-    MODULES.forEach(m => apply(m, !allesUit && !!settings[m.id] && opPagina(m)));
+    MODULES.forEach(m => apply(m, !allesUit && !!settings[m.id] && magDraaien(m)));
   }
 
   /* =====================================================
@@ -814,7 +818,7 @@
       settings[mod.id] = !settings[mod.id];
       GM_setValue(SETTINGS_KEY, settings);
       refreshUI();
-      apply(mod, settings[mod.id]);
+      apply(mod, settings[mod.id] && magDraaien(mod));
     });
     schakelaars[mod.id] = sw;
     rij.append(label, sw);
