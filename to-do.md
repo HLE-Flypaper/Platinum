@@ -40,9 +40,6 @@ Weet niet of dit mogelijk is
 Automatisch een getal erbij vanaf trekken (naar familie sturen, casino) als je op onderduiken drukt. Wel zorgen voor een kleine
 delay, zodat het wel op twee klikjes lijkt. 
 
-### Moordwinkel checker
-Waarschuwing bij Groene Grenspolitie bijvoegen als deze incompleet is
-
 ### Plattegrond recentheid checker
 Je weet maar nooit of dit is hoe het werkt
 
