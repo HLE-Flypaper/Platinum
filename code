@@ -750,6 +750,8 @@
     const KEY_TRIG = 'ghostTrigger';
     const KEY_PING = 'ghostPing';      // "is er een bank-tab?"
     const KEY_PONG = 'ghostPong';      // antwoord van een bank-tab
+    const KEY_OPEN = 'ghostOpening';
+    const KEY_CLAIM = 'ghostClaim';
     const MIN_MS = 30, MAX_MS = 80;    // vertraging: 30 t/m 79 ms
     const STALE = 1500;                // oudere signalen negeren
     let listenerId = null;
@@ -896,6 +898,7 @@
         }
         bezig = false;
       }, 700);
+    }
 
     /* Bank-tab antwoordt op een ping */
     function initPingAntwoord() {
