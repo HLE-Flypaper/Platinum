@@ -69,6 +69,18 @@
       return null;
     }
 
+       const MIN_KOGELS = 98720;
+
+    /* Exacte label-match (zodat "Kogels" niet "Kogels Kopen" pakt) */
+    function getExactValue(labelText) {
+      for (const label of document.querySelectorAll('.spy-row .spy-label')) {
+        if (label.textContent.trim() === labelText) {
+          return label.parentElement.querySelector('.spy-value');
+        }
+      }
+      return null;
+    }
+
     function readSpy() {
       const naamEl = getRowValue('Naam');
       const landEl = getRowValue('Land');
@@ -82,9 +94,27 @@
       const t = hpEl && hpEl.querySelector('.spy-progress-text');
       if (t) hp = t.textContent.trim().replace('%', '');
 
+      /* Waarschuwingen voor backfire */
+      const warn = [];
+      const wapenEl = getExactValue('Wapen');
+      if (wapenEl && wapenEl.textContent.trim() !== 'Benelli Shotgun') warn.push('Verkeerd Wapen!');
+
+      const lijfEl = getExactValue('Lijfwachten');
+      if (lijfEl) {
+        const n = parseInt(lijfEl.textContent.replace(/[^0-9]/g, ''), 10);
+        if (n === 0) warn.push('Moordwinkel Incompleet!');
+      }
+
+      const kogelEl = getExactValue('Kogels');
+      if (kogelEl) {
+        const k = parseInt(kogelEl.textContent.replace(/[^0-9]/g, ''), 10);
+        if (!isNaN(k) && k < MIN_KOGELS) warn.push('Te weinig kogels!');
+      }
+
       const oud = GM_getValue(KEY, null);
-      if (oud && oud.naam === naam && oud.land === land && oud.hp === hp) return;
-      GM_setValue(KEY, { naam, land, hp });
+      if (oud && oud.naam === naam && oud.land === land && oud.hp === hp &&
+          JSON.stringify(oud.warn || []) === JSON.stringify(warn)) return;
+      GM_setValue(KEY, { naam, land, hp, warn });
     }
 
     function render() {
@@ -93,25 +123,36 @@
       const d = GM_getValue(KEY, null);
       const doelLand = d ? norm(d.land) : '';
       const tekst = d ? `${d.naam} (${d.hp}%)` : '';
+      const warnTekst = d && d.warn ? d.warn.join('\n') : '';
 
       cards.forEach(card => {
         const actief = !!d && norm(card.getAttribute('data-naam')) === doelLand;
         const body = card.querySelector('.rz-card-body') || card;
         let el = body.querySelector('.spy-spelers');
+        let wEl = body.querySelector('.spy-warn');
         card.classList.toggle('spy-land', actief);
-        if (!actief) { if (el) el.remove(); return; }
+        if (!actief) { if (el) el.remove(); if (wEl) wEl.remove(); return; }
         if (!el) {
           el = document.createElement('span');
           el.className = 'spy-spelers';
           body.appendChild(el);
         }
         if (el.textContent !== tekst) el.textContent = tekst;
+
+        if (!warnTekst) { if (wEl) wEl.remove(); return; }
+        if (!wEl) {
+          wEl = document.createElement('span');
+          wEl.className = 'spy-warn';
+        }
+        if (wEl.previousElementSibling !== el) el.after(wEl);
+        if (wEl.textContent !== warnTekst) wEl.textContent = warnTekst;
       });
     }
 
     function clear() {
       document.querySelectorAll('.rz-card.spy-land').forEach(c => c.classList.remove('spy-land'));
       document.querySelectorAll('.spy-spelers').forEach(e => e.remove());
+      document.querySelectorAll('.spy-warn').forEach(e => e.remove())
     }
 
     return {
@@ -124,6 +165,7 @@
         styleEl.textContent = `
           .rz-card.spy-land { outline:3px solid #0f0 !important; box-shadow:0 0 14px 2px rgba(0,255,0,.65) !important; background:rgba(0,255,0,.18) !important; }
           .spy-spelers { display:block; margin-top:4px; font-size:11px; font-weight:bold; color:#0f0; line-height:1.3; word-break:break-word; }
+          .spy-warn { display:block; margin-top:2px; font-size:11px; font-weight:bold; color:#ff3b3b; line-height:1.3; white-space:pre-line; }
         `;
         document.head.appendChild(styleEl);
 
