@@ -431,6 +431,12 @@
       });
       return out;
     }
+    function openTabs(namen) {
+      const origin = location.origin;
+      const nu = Date.now();
+      namen.forEach(n => GM_setValue(PENDING + n.toLowerCase(), nu));
+      namen.forEach(n => GM_openInTab(`${origin}/kill.php?slacht=${encodeURIComponent(n)}`, { active: false }));
+    }
 
     /* ---------- Kill-pagina ---------- */
     function blokken() {
