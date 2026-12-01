@@ -2,9 +2,6 @@
 
 Small list of potential features
 
-### Money dets checker
-STATUS: shouldn't be too hard to make once rank dets checker is out 
-
 ### Online leden hunt
 The big one. I want this one to work properly and consistently. 
 Current issues maainly involve familie aandelen checks, so I'll
