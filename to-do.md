@@ -57,8 +57,8 @@ Je weet maar nooit of dit is hoe het werkt
 ### Spion countdown
 Zodat je op het laatst mogelijke moment klikt
 
-- Moord countdown
+### Moord countdown
 Zodat je op het laatst mogelijke moment klikt
 
-- Login/Speciale Code
+### Login/Speciale Code
 Zodat randoms niet zomaar de code kunnen gebruiken
