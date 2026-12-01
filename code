@@ -872,6 +872,7 @@
           if (inB.value.trim() && settings.ghost && !allesUit) zorgBankTab();
         }, 700);
       });
+}
 
     return {
       id: 'ghost',
