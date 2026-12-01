@@ -394,20 +394,22 @@
     const skip = el => !el || (el.closest && el.closest(SKIP));
 
     /* ---------- Rank-pagina: namen uitlezen en tabbladen openen ---------- */
-    /* Het spel laadt alle pagina's in een iframe (mainFrame): kijk dus ook in de frames */
-    function zoekDocumenten() {
-      const docs = [document];
-      document.querySelectorAll('iframe,frame').forEach(f => {
-        try { if (f.contentDocument) docs.push(f.contentDocument); } catch (e) {}
+      /* Het spel laadt alle pagina's in een iframe (mainFrame): zoek recursief door alle frames */
+    function zoekDocumenten(doc = document, out = []) {
+      out.push(doc);
+      doc.querySelectorAll('iframe,frame').forEach(f => {
+        try { if (f.contentDocument) zoekDocumenten(f.contentDocument, out); } catch (e) {}
       });
-      return docs;
+      return out;
     }
+
+    const RANK_RIJEN = '.transactions-container .transaction-row, table.list-table tbody tr';
 
     function rankNamen() {
       const out = [];
       let rows = [];
       for (const d of zoekDocumenten()) {
-        rows = d.querySelectorAll('.transactions-container .transaction-row');
+        rows = d.querySelectorAll(RANK_RIJEN);
         if (rows.length) break;
       }
       rows.forEach(r => {
