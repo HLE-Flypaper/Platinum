@@ -46,7 +46,7 @@
   /* =====================================================
      MODULES  -  voeg hier nieuwe onderdelen toe
      Elke module heeft: id, name, desc, default, start(), stop()
-     Optioneel: buildMenu(container), onMenuToggle(open)
+     Optioneel: runOn (regex), menus, buildMenu(container), onMenuToggle(open)
      ===================================================== */
 
   const norm = s => (s || '')
@@ -56,6 +56,7 @@
   /* ---------- Module 1: gespioneerde speler bij land ---------- */
   const spyModule = (() => {
     const KEY = 'spyLaatste';
+    const MIN_KOGELS = 98720;
     let listenerId = null;
     let observer = null;
     let styleEl = null;
@@ -68,8 +69,6 @@
       }
       return null;
     }
-
-       const MIN_KOGELS = 98720;
 
     /* Exacte label-match (zodat "Kogels" niet "Kogels Kopen" pakt) */
     function getExactValue(labelText) {
@@ -250,7 +249,7 @@
     }
 
     function scan() {
-      /* Alleen werken in een document met de spelerslijst (niet op de hoofdpagina of andere pagina's) */
+      /* Alleen werken in een document met de spelerslijst */
       const rows = document.querySelectorAll('table.list-table tbody tr');
       if (!rows.length) return;
 
@@ -477,8 +476,8 @@
     const skip = el => !el || (el.closest && el.closest(SKIP));
 
     /* ---------- Rank-pagina: namen uitlezen en tabbladen openen ---------- */
-      /* Het spel laadt alle pagina's in een iframe (mainFrame): zoek recursief door alle frames */
-        function zoekDocumenten(doc = document, out = []) {
+    /* Het spel laadt alle pagina's in een iframe (mainFrame): zoek recursief door alle frames */
+    function zoekDocumenten(doc = document, out = []) {
       out.push(doc);
       doc.querySelectorAll('iframe,frame').forEach(f => {
         try { if (f.contentDocument) zoekDocumenten(f.contentDocument, out); } catch (e) {}
@@ -514,6 +513,7 @@
       });
       return out;
     }
+
     function openTabs(namen) {
       const origin = location.origin;
       const nu = Date.now();
@@ -632,7 +632,7 @@
       }
       if (!managed) return;
 
-           /* Velden invullen */
+      /* Velden invullen */
       const set = loadSet();
       const inNaam = document.getElementById('victim-name') || document.querySelector('input[name="naam"]');
       const inKogels = document.getElementById('bullets-count') || document.querySelector('input[name="kogels"]');
@@ -879,13 +879,11 @@
       const form = document.getElementById('od-form');
       const btn = document.getElementById('od-btn');
       if (!form) return;
-      const onClick = () => zend();
-      const onSubmit = () => zend();
-      if (btn) btn.addEventListener('click', onClick, true);
-      form.addEventListener('submit', onSubmit, true);
+      if (btn) btn.addEventListener('click', zend, true);
+      form.addEventListener('submit', zend, true);
       cleanups.push(() => {
-        if (btn) btn.removeEventListener('click', onClick, true);
-        form.removeEventListener('submit', onSubmit, true);
+        if (btn) btn.removeEventListener('click', zend, true);
+        form.removeEventListener('submit', zend, true);
       });
 
       maakFrame();
@@ -959,11 +957,8 @@
     }
   }
 
-   // Modules met een "pages"-lijst draaien en tonen alleen op die pagina's
-  const opPagina = m => !m.pages || m.pages.includes(location.pathname.toLowerCase());
-
   // Modules met "runOn" (regex) tonen overal in het menu, maar draaien alleen op matchende pagina's
-  const magDraaien = m => opPagina(m) && (!m.runOn || m.runOn.test(location.pathname));
+  const magDraaien = m => !m.runOn || m.runOn.test(location.pathname);
 
   function applyAll() {
     if (killed) return;
@@ -974,7 +969,7 @@
      KILLSWITCH: alles opruimen
      ===================================================== */
 
-    function kill() {
+  function kill() {
     if (killed) return;
     killed = true;
 
@@ -1088,7 +1083,6 @@
   MODULES.forEach(mod => {
     const rij = document.createElement('div');
     rij.className = 'tk-rij';
-    if (!opPagina(mod)) rij.style.display = 'none';
     const label = document.createElement('div');
     label.innerHTML = `${mod.name}<small>${mod.desc}</small>`;
     const sw = document.createElement('button');
