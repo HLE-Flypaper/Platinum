@@ -26,8 +26,6 @@ Different menu colouring, copyright, etc.
 ### Counter checker
 So you don't miss when you're being hunted yourself
 
-### Uitlegmenu om zelfs noobs de tabs te laten begrijpen
-Of in een apart papiertje, of kijken of je dit in het menu zelf verwerkt kan krijgen
 
 ### JTR ook achter contant op profiel?
 Weet niet in hoeverre dit nodig is, maar zou leuk kunnen zijn
