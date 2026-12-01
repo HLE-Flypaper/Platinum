@@ -11,5 +11,5 @@
 
 ## Reporting a Vulnerability
 
-In case you find a vulnerability in our code, please reach out to Skyerr or mmru on Discord, or contact us via e-mail:
+In case you find a vulnerability, please reach out to Skyerr or mmru on Discord, or contact us via e-mail:
 requiemofheresy@gmail.com
