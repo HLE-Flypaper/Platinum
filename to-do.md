@@ -36,10 +36,6 @@ Zodat je niet twee keer op een knop hoeft te drukken als je ineens bv moet huren
 ### Snel duiken
 Weet niet of dit mogelijk is 
 
-### Ghostduik
-Automatisch een getal erbij vanaf trekken (naar familie sturen, casino) als je op onderduiken drukt. Wel zorgen voor een kleine
-delay, zodat het wel op twee klikjes lijkt. 
-
 ### Plattegrond recentheid checker
 Je weet maar nooit of dit is hoe het werkt
 
