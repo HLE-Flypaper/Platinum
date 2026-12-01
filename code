@@ -540,7 +540,7 @@
       }
       if (!managed) return;
 
-      /* Velden invullen */
+           /* Velden invullen */
       const set = loadSet();
       const inNaam = document.getElementById('victim-name') || document.querySelector('input[name="naam"]');
       const inKogels = document.getElementById('bullets-count') || document.querySelector('input[name="kogels"]');
@@ -642,7 +642,6 @@
       desc: 'Opent kill-pagina\'s en kleurt/sluit ze op basis van de melding',
       default: false,
       menus: [{ label: 'Deze pagina openen', build: buildPaginaMenu }],
-      ],
       start() {
         aktief = true;
         initKill();
