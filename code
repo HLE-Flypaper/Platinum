@@ -403,12 +403,22 @@
       return out;
     }
 
-    /* Leest de namen van de lijst die nu open staat (rank, geld, moorden, ...) */
+    /* Leest de namen van de lijst die nu open staat:
+       - rank/geld/moorden/...  (.transaction-row, naam in 2e kolom)
+       - familieprofiel         (table.clan-members-table, naam in 2e kolom) */
+    const LIJSTEN = [
+      '.transactions-container .transaction-row',
+      'table.clan-members-table tbody tr'
+    ];
+
     function paginaNamen() {
       const out = [];
       let rows = [];
       for (const d of zoekDocumenten()) {
-        rows = d.querySelectorAll('.transactions-container .transaction-row');
+        for (const sel of LIJSTEN) {
+          rows = d.querySelectorAll(sel);
+          if (rows.length) break;
+        }
         if (rows.length) break;
       }
       rows.forEach(r => {
@@ -417,16 +427,9 @@
         let n = '';
         try { n = new URL(a.href, location.href).searchParams.get('x') || ''; } catch (e) {}
         if (!n) n = a.textContent.trim();
-        if (n) out.push(n);
+        if (n && !out.includes(n)) out.push(n);
       });
       return out;
-    }
-
-    function openTabs(namen) {
-      const origin = location.origin;
-      const nu = Date.now();
-      namen.forEach(n => GM_setValue(PENDING + n.toLowerCase(), nu));
-      namen.forEach(n => GM_openInTab(`${origin}/kill.php?slacht=${encodeURIComponent(n)}`, { active: false }));
     }
 
     /* ---------- Kill-pagina ---------- */
