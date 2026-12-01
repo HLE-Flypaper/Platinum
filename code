@@ -694,11 +694,12 @@
      KILLSWITCH: alles opruimen
      ===================================================== */
 
-  function kill() {
+    function kill() {
     if (killed) return;
     killed = true;
 
     MODULES.forEach(m => apply(m, false));
+    MODULES.forEach(m => { try { if (m.onMenuToggle) m.onMenuToggle(false); } catch (e) {} });
 
     listenerIds.forEach(id => { try { GM_removeValueChangeListener(id); } catch (e) {} });
     listenerIds.length = 0;
