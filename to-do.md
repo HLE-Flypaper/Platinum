@@ -59,3 +59,6 @@ Zodat je op het laatst mogelijke moment klikt
 
 ### Login/Speciale Code
 Zodat randoms niet zomaar de code kunnen gebruiken
+
+### Quick Ripper
+Bij refresh van online leden/leden lijst automatisch hoge, nieuwe bedragen rippen.
