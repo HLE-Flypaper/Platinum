@@ -826,6 +826,7 @@
       gedaan = true;
       try { sessionStorage.removeItem(SS_PENDING); } catch (e) {}
       try { r.form.requestSubmit(r.knop); } catch (e) { r.knop.click(); }
+      GM_setValue(KEY_CLOSE, { t: Date.now(), id: Math.random() });
       knopEl.textContent = '✔ Verstuurd';
       setTimeout(opruimKnop, 3000);
     }
