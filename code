@@ -198,6 +198,14 @@
     const OPTIES = { 3000: 30, 4000: 45 };
     const MAX_GAP = 15000;
     const NA_AFLOOP = 5 * 60;
+    const MAX_TIMERS = 3;
+
+    /* Oude opslag had { end }, nieuwe opslag heeft { ends: [...] } */
+    const endsVan = tm => Array.isArray(tm.ends) ? tm.ends : (tm.end ? [tm.end] : []);
+    const maak = (tm, ends, extra) => {
+      const { end, ...rest } = tm || {};
+      return { ...rest, ...extra, ends: ends.slice().sort((a, b) => a - b) };
+    };
     let interval = null;
     let styleEl = null;
     let menuTimer = null;
@@ -251,9 +259,15 @@
       const now = Date.now();
       let snapDirty = false, timersDirty = false;
 
-      /* Verlopen timers opruimen, ook als de speler niet op deze pagina staat */
+      /* Verlopen countdowns opruimen (ook oude opslag omzetten), ook als de speler niet op deze pagina staat */
       for (const k in timers) {
-        if (Math.ceil((timers[k].end - now) / 1000) < -NA_AFLOOP) { delete timers[k]; timersDirty = true; }
+        const alle = endsVan(timers[k]);
+        const ends = alle.filter(e => Math.ceil((e - now) / 1000) >= -NA_AFLOOP);
+        if (!ends.length) { delete timers[k]; timersDirty = true; }
+        else if (ends.length !== alle.length || !Array.isArray(timers[k].ends)) {
+          timers[k] = maak(timers[k], ends);
+          timersDirty = true;
+        }
       }
 
       rows.forEach(tr => {
@@ -274,8 +288,15 @@
         if (prev && now - prev.t <= MAX_GAP) {
           const diff = prev.c - cash;
           if (OPTIES[diff]) {
-            timers[key] = { end: now + OPTIES[diff] * 60000, naam };
-            timersDirty = true;
+            const nieuw = now + OPTIES[diff] * 60000;
+            const tm = timers[key];
+            const ends = tm ? endsVan(tm) : [];
+            /* Maximaal 3; en geen dubbele (bv. twee tabbladen die dezelfde daling zien) */
+            if (ends.length < MAX_TIMERS && !ends.some(e => Math.abs(e - nieuw) < 5000)) {
+              ends.push(nieuw);
+              timers[key] = maak(tm, ends, { naam: (tm && tm.naam) || naam });
+              timersDirty = true;
+            }
           }
         }
 
@@ -290,15 +311,26 @@
         let span = cashTd.querySelector('.jtr-timer');
         if (!tm) { if (span) span.remove(); return; }
 
-        const rest = Math.ceil((tm.end - now) / 1000);
         if (!span) {
           span = document.createElement('span');
           span.className = 'jtr-timer';
           cashTd.appendChild(span);
         }
-        const tekst = ` [${fmt(rest)}]`;
-        if (span.textContent !== tekst) span.textContent = tekst;
-        span.style.color = kleur(rest);
+        const delen = endsVan(tm).slice().sort((a, b) => a - b).map(e => {
+          const r = Math.ceil((e - now) / 1000);
+          return { t: `[${fmt(r)}]`, c: kleur(r) };
+        });
+        const sig = delen.map(x => x.t + x.c).join('|');
+        if (span.dataset.sig !== sig) {
+          span.dataset.sig = sig;
+          span.textContent = '';
+          delen.forEach(x => {
+            const s = document.createElement('span');
+            s.textContent = ' ' + x.t;
+            s.style.color = x.c;
+            span.appendChild(s);
+          });
+        }
       });
 
       /* Oude snapshots opruimen (> 10 min) */
@@ -340,7 +372,12 @@
         if (!naam) return melding('Vul een naam in', false);
         if (end === null) return melding('Tijd moet UU:MM:SS zijn', false);
         const timers = GM_getValue(KEY_TIMERS, {}) || {};
-        timers[naam.toLowerCase()] = { end, naam, manual: true };
+        const key = naam.toLowerCase();
+        const tm = timers[key];
+        const ends = tm ? endsVan(tm).filter(e => Math.ceil((e - Date.now()) / 1000) >= -NA_AFLOOP) : [];
+        if (ends.length >= MAX_TIMERS) return melding('Al 3 countdowns', false);
+        ends.push(end);
+        timers[key] = maak(tm, ends, { naam, manual: true });
         GM_setValue(KEY_TIMERS, timers);
         inNaam.value = ''; inTijd.value = '';
         melding('Toegevoegd', true);
@@ -354,14 +391,18 @@
       renderList = () => {
         const timers = GM_getValue(KEY_TIMERS, {}) || {};
         const now = Date.now();
-        const items = Object.entries(timers).filter(([, t]) => t.manual && Math.ceil((t.end - now) / 1000) >= -NA_AFLOOP).sort((a, b) => a[1].end - b[1].end);
+        const items = Object.entries(timers)
+          .filter(([, t]) => t.manual)
+          .map(([key, t]) => [key, t, endsVan(t).filter(e => Math.ceil((e - now) / 1000) >= -NA_AFLOOP).sort((a, b) => a - b)])
+          .filter(([, , ends]) => ends.length)
+          .sort((a, b) => a[2][0] - b[2][0]);
         lijst.innerHTML = '';
-        items.forEach(([key, t]) => {
-          const rest = Math.ceil((t.end - now) / 1000);
+        items.forEach(([key, t, ends]) => {
+          const rest = Math.ceil((ends[0] - now) / 1000);
           const rij = document.createElement('div');
           rij.className = 'tk-lrij';
           const tekst = document.createElement('span');
-          tekst.textContent = `${t.naam || key} · ${klok(t.end)} · [${fmt(rest)}]`;
+          tekst.textContent = `${t.naam || key} · ` + ends.map(e => `${klok(e)} [${fmt(Math.ceil((e - now) / 1000))}]`).join(' · ');
           tekst.style.color = kleur(rest);
           const del = document.createElement('button');
           del.type = 'button';
@@ -379,8 +420,6 @@
           lijst.appendChild(rij);
         });
       };
-      renderList();
-    }
 
     return {
       id: 'jtr',
