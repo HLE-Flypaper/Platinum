@@ -152,7 +152,7 @@
     function clear() {
       document.querySelectorAll('.rz-card.spy-land').forEach(c => c.classList.remove('spy-land'));
       document.querySelectorAll('.spy-spelers').forEach(e => e.remove());
-      document.querySelectorAll('.spy-warn').forEach(e => e.remove())
+      document.querySelectorAll('.spy-warn').forEach(e => e.remove());
     }
 
     return {
@@ -420,6 +420,8 @@
           lijst.appendChild(rij);
         });
       };
+      renderList();
+    }
 
     return {
       id: 'jtr',
