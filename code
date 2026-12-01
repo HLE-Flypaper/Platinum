@@ -744,35 +744,19 @@
       }
     };
   })();
+
   /* ---------- Module 4: Ghostduik ---------- */
   const ghostModule = (() => {
-    const KEY_SET = 'ghostSettings';   // { bedrag, handmatig }
-    const KEY_TRIG = 'ghostTrigger';
-    const KEY_PING = 'ghostPing';
-    const KEY_PONG = 'ghostPong';
-    const KEY_OPEN = 'ghostOpening';
-    const KEY_CLAIM = 'ghostClaim';
-    const KEY_CLOSE = 'ghostClose';
+    const KEY_SET = 'ghostSettings';   // { bedrag }
     const SS_PENDING = 'ghostPending';
     const PENDING_MAX = 60000;
-    const MIN_MS = 30, MAX_MS = 80;
-    const STALE = 1500;
-    let listenerId = null;
-    let pingListenerId = null;
     let cleanups = [];
     let laatste = 0;
-    let bezig = false;
-    let laatsteId = null;
-    let closeListenerId = null;
-    let autoTab = false;
-
-    /* handmatige modus (onderduiken-pagina) */
     let frEl = null, knopEl = null, posTimer = null, keyHandler = null;
     let klaar = false, wil = false, gedaan = false;
 
-    const loadSet = () => Object.assign({ bedrag: '', handmatig: false }, GM_getValue(KEY_SET, {}) || {});
+    const loadSet = () => Object.assign({ bedrag: '' }, GM_getValue(KEY_SET, {}) || {});
 
-    /* ---------- Handmatige modus: verborgen bank + overlay-knop ---------- */
     function leesPending() {
       try {
         const p = JSON.parse(sessionStorage.getItem(SS_PENDING));
@@ -810,7 +794,7 @@
         klaar = !!vulFrame();
         if (klaar && wil) stuur();
       });
-      frEl.src = location.origin + '/bank.php#ghostframe';
+      frEl.src = location.origin + '/bank.php';
       document.body.appendChild(frEl);
     }
 
@@ -826,7 +810,6 @@
       gedaan = true;
       try { sessionStorage.removeItem(SS_PENDING); } catch (e) {}
       try { r.form.requestSubmit(r.knop); } catch (e) { r.knop.click(); }
-      GM_setValue(KEY_CLOSE, { t: Date.now(), id: Math.random() });
       knopEl.textContent = '✔ Verstuurd';
       setTimeout(opruimKnop, 3000);
     }
@@ -875,7 +858,7 @@
       setTimeout(() => { if (knopEl && !gedaan) knopEl.focus({ preventScroll: true }); }, 300);
     }
 
-    /* ---------- Zender: onderduiken.php ---------- */
+    /* Bij "Duik onder": knop tonen */
     function zend() {
       const nu = Date.now();
       if (nu - laatste < 500) return;
@@ -885,18 +868,11 @@
       const gratis = document.getElementById('od-gratis');
       const gekozen = (uur && uur.value.trim() !== '') || (gratis && gratis.value === '1');
       if (!gekozen) return;
-      const set = loadSet();
-      const bedrag = (set.bedrag || '').trim();
-      if (!bedrag) return;
+      if (!(loadSet().bedrag || '').trim()) return;
       laatste = nu;
-
-      if (set.handmatig) {
-        try { sessionStorage.setItem(SS_PENDING, JSON.stringify({ t: nu })); } catch (e) {}
-        maakFrame();
-        toonKnop();
-        return;
-      }
-      GM_setValue(KEY_TRIG, { t: nu, bedrag, id: nu + '-' + Math.random() });
+      try { sessionStorage.setItem(SS_PENDING, JSON.stringify({ t: nu })); } catch (e) {}
+      maakFrame();
+      toonKnop();
     }
 
     function initZender() {
@@ -912,125 +888,12 @@
         form.removeEventListener('submit', onSubmit, true);
       });
 
-      if (loadSet().handmatig) {
-        maakFrame();
-        if (leesPending()) toonKnop();
-      }
+      maakFrame();
+      if (leesPending()) toonKnop();
       cleanups.push(() => {
         opruimKnop();
         if (frEl) { frEl.remove(); frEl = null; }
         klaar = false; wil = false; gedaan = false;
-      });
-    }
-
-    function planSluiten(at) {
-      const t = setTimeout(() => {
-        try { sessionStorage.removeItem('ghostCloseAt'); } catch (e) {}
-        try { window.close(); } catch (e) {}
-      }, Math.max(0, at - Date.now()));
-      cleanups.push(() => clearTimeout(t));
-    }
-
-    /* ---------- Automatische modus (bank-tab) ---------- */
-    function verwerk(trig) {
-      if (!trig || Date.now() - trig.t > STALE) return;
-      if (laatsteId === trig.id) return;
-      laatsteId = trig.id;
-      const claim = GM_getValue(KEY_CLAIM, null);
-      if (claim && claim.id === trig.id) return;
-      GM_setValue(KEY_CLAIM, { id: trig.id });
-      console.log('[Ghostduik] verwerk', trig.id);
-
-      const form = document.querySelector('form[data-bnk-over]');
-      if (!form) return;
-      const radio = form.querySelector('input[name="waarheen"][value="fam"]');
-      const inBedrag = form.querySelector('[name="amount_send"]');
-      const knop = form.querySelector('button[name="verstuur"]');
-      if (!radio || !inBedrag || !knop) return;
-
-      const delay = MIN_MS + Math.floor(Math.random() * (MAX_MS - MIN_MS));
-      const doel = trig.t + delay;
-
-      radio.click();
-      inBedrag.value = trig.bedrag;
-      inBedrag.dispatchEvent(new Event('input', { bubbles: true }));
-      inBedrag.dispatchEvent(new Event('change', { bubbles: true }));
-
-      while (Date.now() < doel) { /* wacht */ }
-
-      if (autoTab) {
-        const at = Date.now() + 5000;
-        try { sessionStorage.setItem('ghostCloseAt', String(at)); } catch (e) {}
-        planSluiten(at);
-      }
-
-      try { form.requestSubmit(knop); } catch (e) { knop.click(); }
-    }
-
-    function initOntvanger() {
-      if (location.hash === '#ghostframe') return;   // verborgen bank in de onderduiken-pagina: niets doen
-      const form = document.querySelector('form[data-bnk-over]');
-      if (!form) return;
-
-      try {
-        if (location.hash === '#ghostauto') sessionStorage.setItem('ghostAuto', '1');
-        autoTab = sessionStorage.getItem('ghostAuto') === '1';
-        const sluitOp = Number(sessionStorage.getItem('ghostCloseAt') || 0);
-        if (autoTab && sluitOp) planSluiten(sluitOp);
-      } catch (e) {}
-
-      let slot = 0;
-      const guard = e => {
-        const nu = Date.now();
-        if (nu - slot < 3000) {
-          console.log('[Ghostduik] dubbele submit geblokkeerd');
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          return;
-        }
-        slot = nu;
-      };
-      form.addEventListener('submit', guard, true);
-      cleanups.push(() => form.removeEventListener('submit', guard, true));
-
-      listenerId = GM_addValueChangeListener(KEY_TRIG, (n, o, nieuw, remote) => {
-        if (!remote || !nieuw) return;
-        verwerk(nieuw);
-      });
-      closeListenerId = GM_addValueChangeListener(KEY_CLOSE, (n, o, nieuw, remote) => {
-        if (!remote || !nieuw || !autoTab) return;       // alleen tabs die de toolkit zelf opende
-        if (Date.now() - nieuw.t > 5000) return;
-        planSluiten(Date.now() + 3000);                  // 3 seconden na "Boek over"
-      });
-      initPingAntwoord();
-    }
-
-    /* ---------- Bank-tab openen als er nog geen is (alleen automatische modus) ---------- */
-    function zorgBankTab() {
-      if (bezig) return;
-      if (Date.now() - (GM_getValue(KEY_OPEN, 0) || 0) < 20000) return;
-      bezig = true;
-      const id = Date.now() + '-' + Math.random();
-      let gevonden = false;
-      const lid = GM_addValueChangeListener(KEY_PONG, (n, o, nieuw, remote) => {
-        if (remote && nieuw && nieuw.id === id) gevonden = true;
-      });
-      GM_setValue(KEY_PING, { id, t: Date.now() });
-      setTimeout(() => {
-        try { GM_removeValueChangeListener(lid); } catch (e) {}
-        if (!gevonden && Date.now() - (GM_getValue(KEY_OPEN, 0) || 0) >= 20000) {
-          GM_setValue(KEY_OPEN, Date.now());
-          GM_openInTab(location.origin + '/bank.php#ghostauto', { active: false });
-        }
-        bezig = false;
-      }, 700);
-    }
-
-    function initPingAntwoord() {
-      pingListenerId = GM_addValueChangeListener(KEY_PING, (n, o, nieuw, remote) => {
-        if (!remote || !nieuw) return;
-        if (Date.now() - nieuw.t > 3000) return;
-        GM_setValue(KEY_PONG, { id: nieuw.id, t: Date.now() });
       });
     }
 
@@ -1040,54 +903,31 @@
         <label class="tk-veld">Bedrag naar familie (bv. 250k, 2,5m, 1mld)
           <input type="text" class="tk-in" data-f="bedrag" data-nodraft="1" autocomplete="off" spellcheck="false">
         </label>
-        <label class="tk-veld" style="color:#eee">
-          <input type="checkbox" data-f="handmatig"> Handmatig bevestigen (knop op de plek van "Duik onder", Enter werkt)
-        </label>
         <div class="tk-sub-rij">
           <span class="tk-msg" data-f="msg"></span>
         </div>
-        <div class="tk-hint">Automatisch: een bank-tab verstuurt zelf. Handmatig: na "Duik onder" verschijnt "Boek over" op dezelfde plek; klik of druk Enter (Escape = weg). Herlaad de pagina na het wisselen. Let op: 10% transactiekosten.</div>`;
+        <div class="tk-hint">Na "Duik onder" verschijnt "Boek over" op dezelfde plek. Klik of druk Enter (Escape = weg). Let op: 10% transactiekosten.</div>`;
       const inB = c.querySelector('[data-f="bedrag"]');
-      const cb = c.querySelector('[data-f="handmatig"]');
       const msg = c.querySelector('[data-f="msg"]');
-      const set = loadSet();
-      inB.value = set.bedrag;
-      cb.checked = !!set.handmatig;
-
-      const save = () => {
-        GM_setValue(KEY_SET, { bedrag: inB.value.trim(), handmatig: cb.checked });
+      inB.value = loadSet().bedrag;
+      inB.addEventListener('input', () => {
+        GM_setValue(KEY_SET, { bedrag: inB.value.trim() });
         msg.textContent = 'Opgeslagen';
         msg.style.color = '#0f0';
-      };
-      cb.addEventListener('change', save);
-
-      let wacht = null;
-      inB.addEventListener('input', () => {
-        save();
-        clearTimeout(wacht);
-        wacht = setTimeout(() => {
-                  if (inB.value.trim() && settings.ghost && !allesUit) zorgBankTab();
-        }, 700);
       });
     }
 
     return {
       id: 'ghost',
       name: 'Ghostduik',
-      desc: 'Duik onder = direct bedrag naar familie (via bank-tab)',
+      desc: 'Duik onder = "Boek over" naar familie op dezelfde plek',
       default: false,
-      runOn: /\/(bank|onderduiken)\.php$/i,
+      runOn: /\/onderduiken\.php$/i,
       menus: [{ label: 'Ghostduik instellingen', build: buildMenu }],
-      start() {
-        if (/\/onderduiken\.php$/i.test(location.pathname)) initZender();
-        else initOntvanger();
-      },
+      start() { initZender(); },
       stop() {
         cleanups.forEach(f => { try { f(); } catch (e) {} });
         cleanups = [];
-        if (listenerId !== null) { try { GM_removeValueChangeListener(listenerId); } catch (e) {} listenerId = null; }
-        if (pingListenerId !== null) { try { GM_removeValueChangeListener(pingListenerId); } catch (e) {} pingListenerId = null; }
-        if (closeListenerId !== null) { try { GM_removeValueChangeListener(closeListenerId); } catch (e) {} closeListenerId = null; }
       }
     };
   })();
