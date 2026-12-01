@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Mafiaway - Platinum
 // @namespace    mafiaway-platinum
-// @version      0.2
+// @version      0.3
 // @description  Eens zien wie er daadwerkelijk de beste is.
 // @match        *://www.mafiaway.nl/*
 // @match        *://mafiaway.nl/*
@@ -757,6 +757,8 @@
     let laatste = 0;
     let pingListenerId = null;
     let bezig = false;
+    let laatsteId = null;   // laatste signaal dat deze pagina al verwerkt heeft
+    let autoTab = false;   // deze pagina is door de toolkit geopend
 
     const loadSet = () => Object.assign({ bedrag: '' }, GM_getValue(KEY_SET, {}) || {});
 
@@ -790,9 +792,25 @@
       });
     }
 
+    /* Tabblad sluiten op een vast tijdstip (overleeft een paginaherlaad via sessionStorage) */
+    function planSluiten(at) {
+      const t = setTimeout(() => {
+        try { sessionStorage.removeItem('ghostCloseAt'); } catch (e) {}
+        try { window.close(); } catch (e) {}
+      }, Math.max(0, at - Date.now()));
+      cleanups.push(() => clearTimeout(t));
+    }
+
     /* ---------- Ontvanger: bank.php ---------- */
     function verwerk(trig) {
       if (!trig || Date.now() - trig.t > STALE) return;
+      if (laatsteId === trig.id) return;              // deze pagina heeft dit signaal al gehad
+      laatsteId = trig.id;
+      const claim = GM_getValue(KEY_CLAIM, null);
+      if (claim && claim.id === trig.id) return;      // al door een andere bank-pagina opgepakt
+      GM_setValue(KEY_CLAIM, { id: trig.id });
+      console.log('[Ghostduik] verwerk', trig.id);
+
       const form = document.querySelector('form[data-bnk-over]');
       if (!form) return;
       const radio = form.querySelector('input[name="waarheen"][value="fam"]');
@@ -800,23 +818,59 @@
       const knop = form.querySelector('button[name="verstuur"]');
       if (!radio || !inBedrag || !knop) return;
 
-      const delay = MIN_MS + Math.floor(Math.random() * (MAX_MS - MIN_MS));
-      const doel = trig.t + delay;               // gemeten vanaf de klik op "Duik onder"
+      /* Door de toolkit geopend? Dan onthouden we dat voor de rest van dit tabblad */
+      try {
+        if (location.hash === '#ghostauto') sessionStorage.setItem('ghostAuto', '1');
+        autoTab = sessionStorage.getItem('ghostAuto') === '1';
+        const sluitOp = Number(sessionStorage.getItem('ghostCloseAt') || 0);
+        if (autoTab && sluitOp) planSluiten(sluitOp);   // na de herlaad: afronden
+      } catch (e) {}
 
-      /* Voorbereiden (kost enkele ms, telt dus mee in de vertraging) */
+      const delay = MIN_MS + Math.floor(Math.random() * (MAX_MS - MIN_MS));
+      const doel = trig.t + delay;
+
       radio.click();
       inBedrag.value = trig.bedrag;
       inBedrag.dispatchEvent(new Event('input', { bubbles: true }));
       inBedrag.dispatchEvent(new Event('change', { bubbles: true }));
 
-      /* Busy-wait: setTimeout wordt in achtergrondtabs op ~1s gezet, dit niet (max 80 ms) */
       while (Date.now() < doel) { /* wacht */ }
+
+      if (autoTab) {
+        const at = Date.now() + 5000;
+        try { sessionStorage.setItem('ghostCloseAt', String(at)); } catch (e) {}
+        planSluiten(at);
+      }
 
       try { form.requestSubmit(knop); } catch (e) { knop.click(); }
     }
+    function initOntvanger() {
+      const form = document.querySelector('form[data-bnk-over]');
+      if (!form) return;
 
-      function initOntvanger() {
-      if (!document.querySelector('form[data-bnk-over]')) return;
+      /* Door de toolkit geopend? Dan onthouden we dat voor de rest van dit tabblad */
+      try {
+        if (location.hash === '#ghostauto') sessionStorage.setItem('ghostAuto', '1');
+        autoTab = sessionStorage.getItem('ghostAuto') === '1';
+        const sluitOp = Number(sessionStorage.getItem('ghostCloseAt') || 0);
+        if (autoTab && sluitOp) planSluiten(sluitOp);   // na de herlaad: afronden
+      } catch (e) {}
+
+      /* Tweede submit binnen 3 seconden blokkeren */
+      let slot = 0;
+      const guard = e => {
+        const nu = Date.now();
+        if (nu - slot < 3000) {
+          console.log('[Ghostduik] dubbele submit geblokkeerd');
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          return;
+        }
+        slot = nu;
+      };
+      form.addEventListener('submit', guard, true);
+      cleanups.push(() => form.removeEventListener('submit', guard, true));
+
       listenerId = GM_addValueChangeListener(KEY_TRIG, (n, o, nieuw, remote) => {
         if (!remote || !nieuw) return;
         verwerk(nieuw);
@@ -836,10 +890,12 @@
       GM_setValue(KEY_PING, { id, t: Date.now() });
       setTimeout(() => {
         try { GM_removeValueChangeListener(lid); } catch (e) {}
-        if (!gevonden) GM_openInTab(location.origin + '/bank.php', { active: false });
+        if (!gevonden && Date.now() - (GM_getValue(KEY_OPEN, 0) || 0) >= 20000) {
+          GM_setValue(KEY_OPEN, Date.now());
+          GM_openInTab(location.origin + '/bank.php#ghostauto', { active: false });
+        }
         bezig = false;
-      }, 500);
-    }
+      }, 700);
 
     /* Bank-tab antwoordt op een ping */
     function initPingAntwoord() {
