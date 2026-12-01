@@ -1,0 +1,927 @@
+// ==UserScript==
+// @name         Mafiaway - Platinum
+// @namespace    mafiaway-platinum
+// @version      4.7
+// @description  Eens zien wie er daadwerkelijk de beste is.
+// @match        *://www.mafiaway.nl/*
+// @match        *://mafiaway.nl/*
+// @grant        GM_setValue
+// @grant        GM_getValue
+// @grant        GM_deleteValue
+// @grant        GM_openInTab
+// @grant        window.close
+// @grant        GM_addValueChangeListener
+// @grant        GM_removeValueChangeListener
+// @grant        GM_addStyle
+// @grant        GM_registerMenuCommand
+// @grant        GM_unregisterMenuCommand
+// @run-at       document-end
+// ==/UserScript==
+
+(function () {
+  'use strict';
+
+  const SETTINGS_KEY = 'toolkitSettings';
+  const OFF_KEY = 'toolkitUit';
+  const KILL_KEY = 'toolkitKilled';
+  const isTop = window.top === window.self;
+
+  /* =====================================================
+     KILLSWITCH-CHECK: als gedood, doe verder niets
+     ===================================================== */
+
+  function registerRevive() {
+    if (!isTop) return;
+    GM_registerMenuCommand('Toolkit weer inschakelen', () => {
+      GM_setValue(KILL_KEY, false);
+      location.reload();
+    });
+  }
+
+  if (GM_getValue(KILL_KEY, false)) {
+    registerRevive();
+    return; // geen UI, geen modules, geen listeners
+  }
+
+  /* =====================================================
+     MODULES  -  voeg hier nieuwe onderdelen toe
+     Elke module heeft: id, name, desc, default, start(), stop()
+     Optioneel: buildMenu(container), onMenuToggle(open)
+     ===================================================== */
+
+  const norm = s => (s || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().trim();
+
+  /* ---------- Module 1: gespioneerde speler bij land ---------- */
+  const spyModule = (() => {
+    const KEY = 'spyLaatste';
+    let listenerId = null;
+    let observer = null;
+    let styleEl = null;
+
+    function getRowValue(labelText) {
+      for (const label of document.querySelectorAll('.spy-row .spy-label')) {
+        if (label.textContent.trim().startsWith(labelText)) {
+          return label.parentElement.querySelector('.spy-value');
+        }
+      }
+      return null;
+    }
+
+    function readSpy() {
+      const naamEl = getRowValue('Naam');
+      const landEl = getRowValue('Land');
+      if (!naamEl || !landEl) return;
+      const naam = naamEl.textContent.trim();
+      const land = landEl.textContent.trim();
+      if (!naam || !land) return;
+
+      let hp = '?';
+      const hpEl = getRowValue('Gezondheid');
+      const t = hpEl && hpEl.querySelector('.spy-progress-text');
+      if (t) hp = t.textContent.trim().replace('%', '');
+
+      const oud = GM_getValue(KEY, null);
+      if (oud && oud.naam === naam && oud.land === land && oud.hp === hp) return;
+      GM_setValue(KEY, { naam, land, hp });
+    }
+
+    function render() {
+      const cards = document.querySelectorAll('.rz-card');
+      if (!cards.length) return;
+      const d = GM_getValue(KEY, null);
+      const doelLand = d ? norm(d.land) : '';
+      const tekst = d ? `${d.naam} (${d.hp}%)` : '';
+
+      cards.forEach(card => {
+        const actief = !!d && norm(card.getAttribute('data-naam')) === doelLand;
+        const body = card.querySelector('.rz-card-body') || card;
+        let el = body.querySelector('.spy-spelers');
+        card.classList.toggle('spy-land', actief);
+        if (!actief) { if (el) el.remove(); return; }
+        if (!el) {
+          el = document.createElement('span');
+          el.className = 'spy-spelers';
+          body.appendChild(el);
+        }
+        if (el.textContent !== tekst) el.textContent = tekst;
+      });
+    }
+
+    function clear() {
+      document.querySelectorAll('.rz-card.spy-land').forEach(c => c.classList.remove('spy-land'));
+      document.querySelectorAll('.spy-spelers').forEach(e => e.remove());
+    }
+
+    return {
+      id: 'spy',
+      name: 'Groene Grenscontrole',
+      desc: 'Laatst bespioneerde speler wordt bij het vliegveld in het groen weergegeven',
+      default: true,
+      start() {
+        styleEl = document.createElement('style');
+        styleEl.textContent = `
+          .rz-card.spy-land { outline:3px solid #0f0 !important; box-shadow:0 0 14px 2px rgba(0,255,0,.65) !important; background:rgba(0,255,0,.18) !important; }
+          .spy-spelers { display:block; margin-top:4px; font-size:11px; font-weight:bold; color:#0f0; line-height:1.3; word-break:break-word; }
+        `;
+        document.head.appendChild(styleEl);
+
+        if (document.querySelector('.spy-row')) readSpy();
+        if (document.querySelector('.rz-grid')) {
+          render();
+          listenerId = GM_addValueChangeListener(KEY, render);
+          let gepland = false;
+          observer = new MutationObserver(() => {
+            if (gepland) return;
+            gepland = true;
+            requestAnimationFrame(() => { gepland = false; render(); });
+          });
+          observer.observe(document.body, { childList: true, subtree: true });
+        }
+      },
+      stop() {
+        if (listenerId !== null) { GM_removeValueChangeListener(listenerId); listenerId = null; }
+        if (observer) { observer.disconnect(); observer = null; }
+        if (styleEl) { styleEl.remove(); styleEl = null; }
+        clear();
+      }
+    };
+  })();
+
+  /* ---------- Module 2: Jack The Ripper ---------- */
+  const jtrModule = (() => {
+    const KEY_SNAP = 'jtrSnap';       // laatst geziene contant per speler
+    const KEY_TIMERS = 'jtrTimers';   // actieve beveiligingen per speler (sleutel = naam in kleine letters)
+    const OPTIES = { 3000: 30, 4000: 45 };
+    const MAX_GAP = 15000;
+    const NA_AFLOOP = 5 * 60;
+    let interval = null;
+    let styleEl = null;
+    let menuTimer = null;
+    let aktief = false;
+    let renderList = () => {};
+
+    const parseCash = td => {
+      const c = td.cloneNode(true);
+      c.querySelectorAll('.jtr-timer').forEach(e => e.remove());
+      const s = c.textContent.replace(/[^0-9]/g, '');
+      return s ? Number(s) : null;
+    };
+
+    const fmt = sec => {
+      const neg = sec < 0;
+      const a = Math.abs(sec);
+      const m = Math.floor(a / 60);
+      const s = a % 60;
+      return (neg ? '-' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+    };
+
+    const kleur = rest => rest > 180 ? '#ff3b3b' : (rest > 30 ? '#ffd400' : '#00ff3c');
+    const pad = n => (n < 10 ? '0' : '') + n;
+    const klok = ms => { const d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); };
+
+    /* HH:MM:SS (of HH:MM) -> dichtstbijzijnde moment met die lokale kloktijd (gisteren/vandaag/morgen) */
+    function parseKlok(str) {
+      const m = /^\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$/.exec(str || '');
+      if (!m) return null;
+      const h = +m[1], mi = +m[2], s = +(m[3] || 0);
+      if (h > 23 || mi > 59 || s > 59) return null;
+      const now = Date.now();
+      let best = null;
+      for (const dag of [-1, 0, 1]) {
+        const d = new Date();
+        d.setDate(d.getDate() + dag);
+        d.setHours(h, mi, s, 0);
+        const t = d.getTime();
+        if (best === null || Math.abs(t - now) < Math.abs(best - now)) best = t;
+      }
+      return best;
+    }
+
+    function scan() {
+      const snap = GM_getValue(KEY_SNAP, {}) || {};
+      const timers = GM_getValue(KEY_TIMERS, {}) || {};
+      const now = Date.now();
+      let snapDirty = false, timersDirty = false;
+
+      /* Verlopen timers opruimen, ook als de speler niet op deze pagina staat */
+      for (const k in timers) {
+        if (Math.ceil((timers[k].end - now) / 1000) < -NA_AFLOOP) { delete timers[k]; timersDirty = true; }
+      }
+
+      const rows = document.querySelectorAll('table.list-table tbody tr');
+      rows.forEach(tr => {
+        const link = tr.querySelector('a[href*="profile.php?x="]');
+        const cashTd = tr.children[2];
+        if (!link || !cashTd) return;
+
+        let naam;
+        try { naam = new URL(link.href, location.href).searchParams.get('x'); } catch (e) { return; }
+        if (!naam) return;
+        const key = naam.toLowerCase();
+
+        const cash = parseCash(cashTd);
+        if (cash === null) return;
+
+        /* Detectie: is er precies 3000 of 4000 afgegaan? */
+        const prev = snap[naam];
+        if (prev && now - prev.t <= MAX_GAP) {
+          const diff = prev.c - cash;
+          if (OPTIES[diff]) {
+            timers[key] = { end: now + OPTIES[diff] * 60000, naam };
+            timersDirty = true;
+          }
+        }
+
+        /* Snapshot bijwerken (alleen schrijven als nodig) */
+        if (!prev || prev.c !== cash || now - prev.t > 3000) {
+          snap[naam] = { c: cash, t: now };
+          snapDirty = true;
+        }
+
+        /* Weergave */
+        const tm = timers[key];
+        let span = cashTd.querySelector('.jtr-timer');
+        if (!tm) { if (span) span.remove(); return; }
+
+        const rest = Math.ceil((tm.end - now) / 1000);
+        if (!span) {
+          span = document.createElement('span');
+          span.className = 'jtr-timer';
+          cashTd.appendChild(span);
+        }
+        const tekst = ` [${fmt(rest)}]`;
+        if (span.textContent !== tekst) span.textContent = tekst;
+        span.style.color = kleur(rest);
+      });
+
+      /* Oude snapshots opruimen (> 10 min) */
+      for (const n in snap) {
+        if (now - snap[n].t > 600000) { delete snap[n]; snapDirty = true; }
+      }
+
+      if (snapDirty) GM_setValue(KEY_SNAP, snap);
+      if (timersDirty) GM_setValue(KEY_TIMERS, timers);
+    }
+
+    /* ---------- Submenu: handmatig toevoegen ---------- */
+    function buildMenu(c) {
+      c.innerHTML = `
+        <label class="tk-veld">Gebruikersnaam
+          <input type="text" class="tk-in" data-f="naam" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="tk-veld">Bv-tijd (UU:MM:SS)
+          <input type="text" class="tk-in" data-f="tijd" placeholder="14:35:20" autocomplete="off" spellcheck="false">
+        </label>
+        <div class="tk-sub-rij">
+          <button type="button" class="tk-btn" data-f="add">Toevoegen</button>
+          <span class="tk-msg" data-f="msg"></span>
+        </div>
+        <div class="tk-lijst" data-f="lijst"></div>`;
+
+      const q = f => c.querySelector(`[data-f="${f}"]`);
+      const inNaam = q('naam'), inTijd = q('tijd'), msg = q('msg'), lijst = q('lijst');
+
+      const melding = (t, ok) => {
+        msg.textContent = t;
+        msg.style.color = ok ? '#0f0' : '#f55';
+        setTimeout(() => { if (msg.textContent === t) msg.textContent = ''; }, 3000);
+      };
+
+      function add() {
+        const naam = inNaam.value.trim();
+        const end = parseKlok(inTijd.value);
+        if (!naam) return melding('Vul een naam in', false);
+        if (end === null) return melding('Tijd moet UU:MM:SS zijn', false);
+        const timers = GM_getValue(KEY_TIMERS, {}) || {};
+        timers[naam.toLowerCase()] = { end, naam, manual: true };
+        GM_setValue(KEY_TIMERS, timers);
+        inNaam.value = ''; inTijd.value = '';
+        melding('Toegevoegd', true);
+        renderList();
+        if (aktief) scan();
+      }
+
+      q('add').addEventListener('click', add);
+      [inNaam, inTijd].forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') add(); }));
+
+      renderList = () => {
+        const timers = GM_getValue(KEY_TIMERS, {}) || {};
+        const now = Date.now();
+        const items = Object.entries(timers).filter(([, t]) => t.manual).sort((a, b) => a[1].end - b[1].end);
+        lijst.innerHTML = '';
+        items.forEach(([key, t]) => {
+          const rest = Math.ceil((t.end - now) / 1000);
+          const rij = document.createElement('div');
+          rij.className = 'tk-lrij';
+          const tekst = document.createElement('span');
+          tekst.textContent = `${t.naam || key} · ${klok(t.end)} · [${fmt(rest)}]`;
+          tekst.style.color = kleur(rest);
+          const del = document.createElement('button');
+          del.type = 'button';
+          del.className = 'tk-x';
+          del.textContent = '×';
+          del.title = 'Verwijderen';
+          del.addEventListener('click', () => {
+            const tt = GM_getValue(KEY_TIMERS, {}) || {};
+            delete tt[key];
+            GM_setValue(KEY_TIMERS, tt);
+            renderList();
+            if (aktief) scan();
+          });
+          rij.append(tekst, del);
+          lijst.appendChild(rij);
+        });
+      };
+      renderList();
+    }
+
+    return {
+      id: 'jtr',
+      name: 'Jack The Ripper',
+      desc: 'Toont countdown van beveiliging achter contant',
+      default: false,
+      buildMenu,
+      onMenuToggle(open) {
+        if (menuTimer) { clearInterval(menuTimer); menuTimer = null; }
+        if (open) { renderList(); menuTimer = setInterval(renderList, 1000); }
+      },
+      start() {
+        aktief = true;
+        styleEl = document.createElement('style');
+        styleEl.textContent = '.jtr-timer { font-weight:bold; white-space:nowrap; }';
+        document.head.appendChild(styleEl);
+        scan();
+        interval = setInterval(scan, 500);
+      },
+      stop() {
+        aktief = false;
+        if (interval) { clearInterval(interval); interval = null; }
+        if (menuTimer) { clearInterval(menuTimer); menuTimer = null; }
+        if (styleEl) { styleEl.remove(); styleEl = null; }
+        document.querySelectorAll('.jtr-timer').forEach(e => e.remove());
+      }
+    };
+  })();
+
+  /* ---------- Module 3: Dets Checker ---------- */
+  const detsModule = (() => {
+    const KEY_SET = 'dcSettings';      // { aantal, kogels } - gedeeld met alle tabbladen
+    const PENDING = 'dcP:';            // dcP:<naam> = tijdstip waarop een tabblad is geopend
+    const SS_MANAGED = 'dcManaged';    // sessionStorage: dit tabblad is door de toolkit geopend
+    const SS_POST = 'dcPost';          // sessionStorage: er is net op "Vermoord persoon" gedrukt
+    const PENDING_MAX = 30 * 60000;
+    const SKIP = '#tk-paneel,#tk-knop,.tb-kop,script,style,noscript,textarea,option';
+
+    const GROEN = '#3ddc4b', ROOD = '#ff4d4d', BLAUW = '#4da6ff', GEEL = '#ffe14d';
+    const PHRASES = [
+      { zin: 'zit op dit moment zelf ondergedoken',                 kleur: GROEN, sluit: false },
+      { zin: 'meer kogels ingevoerd dan je hebt',                   kleur: GROEN, sluit: false },
+      { zin: 'deze persoon zit op dit moment ondergedoken',         kleur: ROOD,  sluit: true  },
+      { zin: 'geen idee waar deze persoon zich momenteel bevindt',  kleur: BLAUW, sluit: false }
+    ];
+
+    let aktief = false;
+    let cleanups = [];
+
+    const nrm = s => (s || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+    const loadSet = () => Object.assign({ aantal: '', kogels: '' }, GM_getValue(KEY_SET, {}) || {});
+    const skip = el => !el || (el.closest && el.closest(SKIP));
+
+    /* ---------- Rank-pagina: namen uitlezen en tabbladen openen ---------- */
+    /* Het spel laadt alle pagina's in een iframe (mainFrame): kijk dus ook in de frames */
+    function zoekDocumenten() {
+      const docs = [document];
+      document.querySelectorAll('iframe,frame').forEach(f => {
+        try { if (f.contentDocument) docs.push(f.contentDocument); } catch (e) {}
+      });
+      return docs;
+    }
+
+    function rankNamen() {
+      const out = [];
+      let rows = [];
+      for (const d of zoekDocumenten()) {
+        rows = d.querySelectorAll('.transactions-container .transaction-row');
+        if (rows.length) break;
+      }
+      rows.forEach(r => {
+        const a = r.children[1] && r.children[1].querySelector('a');
+        if (!a) return;
+        let n = '';
+        try { n = new URL(a.href, location.href).searchParams.get('x') || ''; } catch (e) {}
+        if (!n) n = a.textContent.trim();
+        if (n) out.push(n);
+      });
+      return out;
+    }
+
+    function openTabs(namen) {
+      const origin = location.origin;
+      const nu = Date.now();
+      namen.forEach(n => GM_setValue(PENDING + n.toLowerCase(), nu));
+      namen.forEach(n => GM_openInTab(`${origin}/kill.php?slacht=${encodeURIComponent(n)}`, { active: false }));
+    }
+
+    /* ---------- Kill-pagina ---------- */
+    function blokken() {
+      const out = [];
+      document.body.querySelectorAll('*').forEach(el => {
+        if (skip(el) || el.closest('.kill-entry')) return;
+        let t = '';
+        el.childNodes.forEach(n => { if (n.nodeType === 3) t += ' ' + n.nodeValue; });
+        t = nrm(t);
+        if (t) out.push([el, t]);
+      });
+      return out;
+    }
+
+    function containerVoor(n) {
+      const p = n.parentElement;
+      if (p && p !== document.body && !p.querySelector('form,input,table,div,textarea,button,select,img')) return p;
+      const s = document.createElement('span');
+      n.parentNode.insertBefore(s, n);
+      s.appendChild(n);
+      return s;
+    }
+
+    function diepste(el, zin) {
+      if (skip(el) || !nrm(el.textContent).includes(zin)) return null;
+      for (const c of el.children) { const r = diepste(c, zin); if (r) return r; }
+      return el;
+    }
+
+    function vindMelding(zin) {
+      const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+        acceptNode: n => skip(n.parentElement) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+      });
+      while (w.nextNode()) {
+        if (nrm(w.currentNode.nodeValue).includes(zin)) return containerVoor(w.currentNode);
+      }
+      return diepste(document.body, zin);
+    }
+
+    function markeer(el, kleur) {
+      el.setAttribute('data-dc', '1');
+      el.style.setProperty('background-color', kleur, 'important');
+      el.style.setProperty('color', '#000', 'important');
+      el.style.setProperty('padding', '2px 6px', 'important');
+      el.style.setProperty('border-radius', '4px', 'important');
+    }
+
+    function markeerEigen(el, kleur) {
+      Array.from(el.childNodes)
+        .filter(n => n.nodeType === 3 && n.nodeValue.trim())
+        .forEach(n => markeer(containerVoor(n), kleur));
+    }
+
+    function focusCaptcha() {
+      const a = document.activeElement;
+      if (a && a !== document.body && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.name !== 'code') return;
+      const el = document.getElementById('captcha-form') || document.querySelector('input[name="code"]');
+      if (el) el.focus();
+    }
+
+    function toonBanner() {
+      const b = document.createElement('div');
+      b.setAttribute('data-dc-banner', '1');
+      b.textContent = 'Dets Checker: onbekende melding (tabblad blijft open)';
+      b.style.cssText = `position:fixed;top:0;left:0;right:0;z-index:2147483646;padding:6px;text-align:center;font:bold 13px sans-serif;background:${GEEL};color:#000;`;
+      document.body.appendChild(b);
+    }
+
+    function afronden(kleur, sluit, els, eigen) {
+      els.forEach(e => (eigen ? markeerEigen(e, kleur) : markeer(e, kleur)));
+      if (sluit) setTimeout(() => { try { window.close(); } catch (e) {} }, 300);
+      else focusCaptcha();
+    }
+
+    /* Wacht op de melding na "Vermoord persoon" en handel die af */
+    function volg(base) {
+      const baseSet = new Set(base);
+      const t0 = Date.now();
+      let klaar = false;
+      const tick = () => {
+        if (klaar) return;
+        const el = Date.now() - t0;
+        for (const p of PHRASES) {
+          const target = vindMelding(p.zin);
+          if (target) { klaar = true; afronden(p.kleur, p.sluit, [target], false); return; }
+        }
+        const nieuw = blokken().filter(([, t]) => !baseSet.has(t)).slice(0, 4);
+        if (nieuw.length && el >= 500) { klaar = true; afronden(GEEL, false, nieuw.map(([e]) => e), true); return; }
+        if (el >= 3000) { klaar = true; toonBanner(); focusCaptcha(); }
+      };
+      const iv = setInterval(() => { tick(); if (klaar) clearInterval(iv); }, 100);
+      cleanups.push(() => clearInterval(iv));
+      tick();
+    }
+
+    function initKill() {
+      if (!/\/kill\.php$/i.test(location.pathname)) return;
+      const naam = new URLSearchParams(location.search).get('slacht') || '';
+
+      let managed = false;
+      try { managed = sessionStorage.getItem(SS_MANAGED) === '1'; } catch (e) {}
+      if (!managed && naam) {
+        const k = PENDING + naam.toLowerCase();
+        const ts = GM_getValue(k, 0);
+        if (ts && Date.now() - ts < PENDING_MAX) {
+          managed = true;
+          GM_deleteValue(k);
+          try { sessionStorage.setItem(SS_MANAGED, '1'); } catch (e) {}
+        }
+      }
+      if (!managed) return;
+
+      /* Velden invullen */
+      const set = loadSet();
+      const inNaam = document.getElementById('victim-name') || document.querySelector('input[name="naam"]');
+      const inKogels = document.getElementById('bullets-count') || document.querySelector('input[name="kogels"]');
+      if (inNaam && !inNaam.value && naam) inNaam.value = naam;
+      if (inKogels && !inKogels.value && set.kogels) inKogels.value = set.kogels;
+
+      /* Cursor in het verificatieveld, ook als het tabblad later pas zichtbaar wordt */
+      focusCaptcha();
+      const t1 = setTimeout(focusCaptcha, 150), t2 = setTimeout(focusCaptcha, 700);
+      const onVis = () => { if (!document.hidden) focusCaptcha(); };
+      document.addEventListener('visibilitychange', onVis);
+      window.addEventListener('focus', onVis);
+      cleanups.push(() => {
+        clearTimeout(t1); clearTimeout(t2);
+        document.removeEventListener('visibilitychange', onVis);
+        window.removeEventListener('focus', onVis);
+      });
+
+      /* Drukken op "Vermoord persoon": uitgangssituatie vastleggen */
+      const form = (inKogels || inNaam) && (inKogels || inNaam).closest('form');
+      if (form) {
+        const onSubmit = () => {
+          const base = blokken().map(x => x[1]);
+          try { sessionStorage.setItem(SS_POST, JSON.stringify({ base, t: Date.now() })); } catch (e) {}
+          volg(base);
+        };
+        form.addEventListener('submit', onSubmit, true);
+        cleanups.push(() => form.removeEventListener('submit', onSubmit, true));
+      }
+
+      /* Pagina is net herladen na een POST: melding analyseren */
+      let post = null;
+      try { post = JSON.parse(sessionStorage.getItem(SS_POST)); sessionStorage.removeItem(SS_POST); } catch (e) {}
+      if (post && Date.now() - post.t < 120000) volg(post.base || []);
+    }
+
+    function opruimen() {
+      cleanups.forEach(f => { try { f(); } catch (e) {} });
+      cleanups = [];
+      document.querySelectorAll('[data-dc]').forEach(e => {
+        ['background-color', 'color', 'padding', 'border-radius'].forEach(p => e.style.removeProperty(p));
+        e.removeAttribute('data-dc');
+      });
+      document.querySelectorAll('[data-dc-banner]').forEach(e => e.remove());
+    }
+
+    /* ---------- Submenu: High Ranks ---------- */
+    function buildHighRanks(c) {
+      c.innerHTML = `
+        <label class="tk-veld">Aantal spelers (van boven af, 30 = rank 1-30)
+          <input type="text" inputmode="numeric" class="tk-in" data-f="aantal" data-nodraft="1" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="tk-veld">Kogels (cijfers of letters)
+          <input type="text" class="tk-in" data-f="kogels" data-nodraft="1" autocomplete="off" spellcheck="false">
+        </label>
+        <div class="tk-sub-rij">
+          <button type="button" class="tk-btn" data-f="open">Tabbladen openen</button>
+          <span class="tk-msg" data-f="msg"></span>
+        </div>
+        <div class="tk-hint">
+          <span style="color:${GROEN}">■</span> groen: blijft open (zelf ondergedoken / te weinig kogels)<br>
+          <span style="color:${ROOD}">■</span> rood: wordt gesloten (speler ondergedoken)<br>
+          <span style="color:${BLAUW}">■</span> blauw: blijft open (locatie onbekend)<br>
+          <span style="color:${GEEL}">■</span> geel: andere melding, blijft open
+        </div>`;
+
+      const q = f => c.querySelector(`[data-f="${f}"]`);
+      const inA = q('aantal'), inK = q('kogels'), msg = q('msg');
+      const set = loadSet();
+      inA.value = set.aantal;
+      inK.value = set.kogels;
+
+      const save = () => GM_setValue(KEY_SET, { aantal: inA.value.trim(), kogels: inK.value.trim() });
+      inA.addEventListener('input', save);
+      inK.addEventListener('input', save);
+
+      const melding = (t, ok) => {
+        msg.textContent = t;
+        msg.style.color = ok ? '#0f0' : '#f55';
+        setTimeout(() => { if (msg.textContent === t) msg.textContent = ''; }, 4000);
+      };
+
+      q('open').addEventListener('click', () => {
+        save();
+        if (!aktief) return melding('Zet Dets Checker eerst aan', false);
+        const namen = rankNamen();
+        if (!namen.length) return melding('Open eerst de rank-lijst', false);
+        const n = parseInt(inA.value, 10);
+        if (!(n > 0)) return melding('Vul een aantal in', false);
+        const lijst = namen.slice(0, n);
+        openTabs(lijst);
+        melding(`${lijst.length} tabblad(en) geopend`, true);
+      });
+    }
+
+    return {
+      id: 'dets',
+      name: 'Dets Checker',
+      desc: 'Opent kill-pagina\'s en kleurt/sluit ze op basis van de melding',
+      default: false,
+      menus: [{ label: 'High Ranks', build: buildHighRanks }],
+      start() {
+        aktief = true;
+        initKill();
+      },
+      stop() {
+        aktief = false;
+        opruimen();
+      }
+    };
+  })();
+
+  const MODULES = [spyModule, voorbeeldModule, jtrModule, detsModule];
+
+  /* =====================================================
+     STATUS
+     ===================================================== */
+
+  const settings = Object.assign(
+    Object.fromEntries(MODULES.map(m => [m.id, m.default])),
+    GM_getValue(SETTINGS_KEY, {})
+  );
+  let allesUit = !!GM_getValue(OFF_KEY, false);
+  let killed = false;
+  const running = {};
+
+  let knop = null, paneel = null, tkStyle = null, menuId = null;
+  const listenerIds = [];
+  let refreshUI = () => {};
+
+  function apply(mod, aan) {
+    if (aan && !running[mod.id]) {
+      try { mod.start(); running[mod.id] = true; } catch (e) { console.error(mod.id, e); }
+    } else if (!aan && running[mod.id]) {
+      try { mod.stop(); } catch (e) { console.error(mod.id, e); }
+      running[mod.id] = false;
+    }
+  }
+
+  // Modules met een "pages"-lijst draaien en tonen alleen op die pagina's
+  const opPagina = m => !m.pages || m.pages.includes(location.pathname.toLowerCase());
+
+  function applyAll() {
+    if (killed) return;
+    MODULES.forEach(m => apply(m, !allesUit && !!settings[m.id] && opPagina(m)));
+  }
+
+  /* =====================================================
+     KILLSWITCH: alles opruimen
+     ===================================================== */
+
+  function kill() {
+    if (killed) return;
+    killed = true;
+
+    MODULES.forEach(m => apply(m, false));
+
+    listenerIds.forEach(id => { try { GM_removeValueChangeListener(id); } catch (e) {} });
+    listenerIds.length = 0;
+
+    if (knop) { knop.remove(); knop = null; }
+    if (paneel) { paneel.remove(); paneel = null; }
+    if (tkStyle) { tkStyle.remove(); tkStyle = null; }
+
+    if (menuId !== null) {
+      try { GM_unregisterMenuCommand(menuId); } catch (e) {}
+      menuId = null;
+    }
+
+    registerRevive();
+  }
+
+  /* =====================================================
+     START
+     ===================================================== */
+
+  applyAll();
+
+  // Wijzigingen uit andere tabbladen/frames overnemen
+  listenerIds.push(GM_addValueChangeListener(OFF_KEY, (n, o, nieuw) => {
+    if (killed) return;
+    allesUit = !!nieuw;
+    applyAll();
+    refreshUI();
+  }));
+  listenerIds.push(GM_addValueChangeListener(SETTINGS_KEY, (n, o, nieuw) => {
+    if (killed) return;
+    Object.assign(settings, nieuw || {});
+    applyAll();
+    refreshUI();
+  }));
+  // Killswitch in een ander tabblad/frame: hier ook alles opruimen
+  listenerIds.push(GM_addValueChangeListener(KILL_KEY, (n, o, nieuw) => {
+    if (nieuw) kill();
+  }));
+
+  // Paneel alleen in het hoofdvenster (niet in iframes)
+  if (!isTop) return;
+
+  /* =====================================================
+     PANEEL
+     ===================================================== */
+
+  tkStyle = GM_addStyle(`
+    #tk-knop { position:fixed; bottom:12px; left:12px; z-index:2147483647; width:34px; height:34px; border-radius:50%;
+      background:#111; color:#0f0; border:1px solid #0f0; cursor:pointer; font-size:16px; line-height:1; opacity:.6; }
+    #tk-knop:hover { opacity:1; }
+    #tk-knop.uit { color:#f55; border-color:#f55; }
+    #tk-paneel { position:fixed; bottom:54px; left:12px; z-index:2147483647; min-width:240px; padding:10px;
+      background:#111; color:#eee; border:1px solid #0f0; border-radius:8px; font:13px/1.3 sans-serif; display:none; }
+    #tk-paneel.open { display:block; }
+    #tk-paneel h4 { margin:0 0 8px; color:#0f0; font-size:13px; }
+    .tk-rij { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:6px 0; border-top:1px solid #333; }
+    .tk-rij small { display:block; color:#999; font-size:11px; }
+    .tk-schakel { flex:none; width:38px; height:20px; border-radius:10px; background:#555; position:relative; cursor:pointer; border:0; padding:0; }
+    .tk-schakel::after { content:""; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#fff; transition:left .15s; }
+    .tk-schakel.aan { background:#0a0; }
+    .tk-schakel.aan::after { left:20px; }
+    #tk-paneel.uit .tk-rij:not(.tk-master):not(.tk-kill) { opacity:.4; }
+    #tk-paneel.uit .tk-rij:not(.tk-master):not(.tk-kill) .tk-schakel { cursor:not-allowed; }
+    .tk-master { margin-top:6px; border-top:1px solid #f55; color:#f88; }
+    .tk-master .tk-schakel.aan { background:#c22; }
+    .tk-kill { border-top:1px solid #f55; }
+    .tk-kill-knop { flex:none; padding:5px 10px; border-radius:6px; background:#900; color:#fff; border:1px solid #f55;
+      cursor:pointer; font:bold 12px sans-serif; }
+    .tk-kill-knop:hover { background:#c00; }
+    .tk-pijl { display:block; width:100%; text-align:left; background:none; border:0; border-top:1px solid #333; color:#0f0; cursor:pointer; font:12px sans-serif; padding:5px 0; }
+    .tk-sub { display:none; padding:4px 0 8px; }
+    .tk-sub.open { display:block; }
+    .tk-veld { display:block; font-size:11px; color:#999; margin-bottom:6px; }
+    .tk-in { display:block; box-sizing:border-box; width:100%; margin-top:2px; padding:4px 6px; background:#222; color:#eee; border:1px solid #444; border-radius:4px; font:13px sans-serif; }
+    .tk-sub-rij { display:flex; align-items:center; gap:8px; }
+    .tk-btn { padding:4px 10px; background:#0a0; color:#fff; border:0; border-radius:4px; cursor:pointer; font:bold 12px sans-serif; }
+    .tk-msg { font-size:11px; }
+    .tk-lijst { margin-top:6px; }
+    .tk-lrij { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:3px 0; font-size:12px; border-top:1px solid #222; }
+    .tk-hint { margin-top:8px; font-size:11px; color:#999; line-height:1.5; }
+    .tk-x { background:none; border:0; color:#f55; cursor:pointer; font-size:16px; line-height:1; padding:0 4px; }
+  `);
+
+  knop = document.createElement('button');
+  knop.id = 'tk-knop';
+  knop.type = 'button';
+  knop.textContent = '⚙';
+  knop.title = 'Toolkit menu';
+
+  paneel = document.createElement('div');
+  paneel.id = 'tk-paneel';
+  paneel.innerHTML = '<h4>Toolkit</h4>';
+
+  const schakelaars = {};
+
+  /* ---------- UI-status bewaren tijdens verversen van de pagina ---------- */
+  const UI_KEY = 'tkUI';
+  let ui = {};
+  try { ui = JSON.parse(sessionStorage.getItem(UI_KEY)) || {}; } catch (e) { ui = {}; }
+  ui.sub = ui.sub || {};
+  ui.draft = ui.draft || {};
+  const saveUI = () => { try { sessionStorage.setItem(UI_KEY, JSON.stringify(ui)); } catch (e) {} };
+  const menuList = [];  // alle submenu's: { key, sub, setOpen }
+
+  MODULES.forEach(mod => {
+    const rij = document.createElement('div');
+    rij.className = 'tk-rij';
+    if (!opPagina(mod)) rij.style.display = 'none';
+    const label = document.createElement('div');
+    label.innerHTML = `${mod.name}<small>${mod.desc}</small>`;
+    const sw = document.createElement('button');
+    sw.type = 'button';
+    sw.className = 'tk-schakel';
+    sw.addEventListener('click', () => {
+      if (allesUit) return;
+      settings[mod.id] = !settings[mod.id];
+      GM_setValue(SETTINGS_KEY, settings);
+      refreshUI();
+      apply(mod, settings[mod.id]);
+    });
+    schakelaars[mod.id] = sw;
+    rij.append(label, sw);
+    paneel.appendChild(rij);
+
+    // Optionele submenu's per module (mod.menus, of het oudere buildMenu/onMenuToggle)
+    const menus = mod.menus || (typeof mod.buildMenu === 'function'
+      ? [{ label: 'Handmatig toevoegen', build: mod.buildMenu, onToggle: mod.onMenuToggle }]
+      : []);
+    menus.forEach((menu, i) => {
+      const pijl = document.createElement('button');
+      pijl.type = 'button';
+      pijl.className = 'tk-pijl';
+      pijl.textContent = '▸ ' + menu.label;
+      const sub = document.createElement('div');
+      sub.className = 'tk-sub';
+      menu.build(sub);
+      const setOpen = open => {
+        sub.classList.toggle('open', open);
+        pijl.textContent = (open ? '▾ ' : '▸ ') + menu.label;
+        if (menu.onToggle) menu.onToggle(open);
+      };
+      pijl.addEventListener('click', () => setOpen(!sub.classList.contains('open')));
+      menuList.push({ key: mod.id + ':' + i, sub, setOpen });
+      paneel.append(pijl, sub);
+    });
+  });
+
+  /* ---------- Hoofdschakelaar ---------- */
+  const masterRij = document.createElement('div');
+  masterRij.className = 'tk-rij tk-master';
+  const masterLabel = document.createElement('div');
+  masterLabel.innerHTML = 'Hele toolkit uitzetten<small>Stopt alle onderdelen tegelijk</small>';
+  const masterSw = document.createElement('button');
+  masterSw.type = 'button';
+  masterSw.className = 'tk-schakel';
+  masterSw.addEventListener('click', () => {
+    allesUit = !allesUit;
+    GM_setValue(OFF_KEY, allesUit);
+    applyAll();
+    refreshUI();
+  });
+  masterRij.append(masterLabel, masterSw);
+  paneel.appendChild(masterRij);
+
+  /* ---------- Killswitch (helemaal onderaan) ---------- */
+  const killRij = document.createElement('div');
+  killRij.className = 'tk-rij tk-kill';
+  const killLabel = document.createElement('div');
+  killLabel.innerHTML = 'Killswitch<small>Verwijdert de toolkit van de pagina</small>';
+  const killKnop = document.createElement('button');
+  killKnop.type = 'button';
+  killKnop.className = 'tk-kill-knop';
+  killKnop.textContent = 'Verwijder';
+  killKnop.addEventListener('click', () => {
+    GM_setValue(KILL_KEY, true);
+    kill();
+  });
+  killRij.append(killLabel, killKnop);
+  paneel.appendChild(killRij);
+
+  refreshUI = () => {
+    if (!paneel) return;
+    MODULES.forEach(m => schakelaars[m.id].classList.toggle('aan', !!settings[m.id]));
+    masterSw.classList.toggle('aan', allesUit);
+    paneel.classList.toggle('uit', allesUit);
+    knop.classList.toggle('uit', allesUit);
+  };
+  refreshUI();
+
+  const toggle = () => { if (paneel) paneel.classList.toggle('open'); };
+  knop.addEventListener('click', toggle);
+  menuId = GM_registerMenuCommand('Toolkit menu tonen/verbergen', toggle);
+
+  document.body.append(knop, paneel);
+
+  /* ---------- Herstellen na een (automatische) paginaverversing ---------- */
+  if (ui.open) paneel.classList.add('open');
+  menuList.forEach(m => {
+    const d = ui.draft[m.key] || {};
+    m.sub.querySelectorAll('.tk-in').forEach(inp => {
+      if (d[inp.dataset.f] && !inp.dataset.nodraft) inp.value = d[inp.dataset.f];
+    });
+    if (ui.sub[m.key]) m.setOpen(true);
+  });
+  if (ui.focus) {
+    const m = menuList.find(x => x.key === ui.focus.mod);
+    const inp = m && m.sub.querySelector(`[data-f="${ui.focus.f}"]`);
+    if (inp) {
+      inp.focus();
+      try { inp.setSelectionRange(ui.focus.s, ui.focus.e); } catch (e) {}
+    }
+  }
+
+  /* Vlak voor het verversen: open/dicht, ingetypte tekst en cursorpositie vastleggen */
+  const snapshotUI = () => {
+    if (!paneel || killed) return;
+    const a = document.activeElement;
+    ui.open = paneel.classList.contains('open');
+    ui.focus = null;
+    menuList.forEach(m => {
+      ui.sub[m.key] = m.sub.classList.contains('open');
+      ui.draft[m.key] = {};
+      m.sub.querySelectorAll('.tk-in').forEach(inp => {
+        if (!inp.dataset.nodraft) ui.draft[m.key][inp.dataset.f] = inp.value;
+        if (inp === a) ui.focus = { mod: m.key, f: inp.dataset.f, s: inp.selectionStart, e: inp.selectionEnd };
+      });
+    });
+    saveUI();
+  };
+  window.addEventListener('pagehide', snapshotUI);
+  window.addEventListener('beforeunload', snapshotUI);
+})();
