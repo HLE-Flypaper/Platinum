@@ -50,3 +50,6 @@ Zodat randoms niet zomaar de code kunnen gebruiken
 
 ### Quick Ripper
 Bij refresh van online leden/leden lijst automatisch hoge, nieuwe bedragen rippen.
+
+### Toevoegen Fruitmachine aan Ghostduik
+Zodat je ook in poker gewoon ghost kan duiken
