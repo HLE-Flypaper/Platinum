@@ -395,7 +395,7 @@
 
     /* ---------- Rank-pagina: namen uitlezen en tabbladen openen ---------- */
       /* Het spel laadt alle pagina's in een iframe (mainFrame): zoek recursief door alle frames */
-    function zoekDocumenten(doc = document, out = []) {
+        function zoekDocumenten(doc = document, out = []) {
       out.push(doc);
       doc.querySelectorAll('iframe,frame').forEach(f => {
         try { if (f.contentDocument) zoekDocumenten(f.contentDocument, out); } catch (e) {}
@@ -403,13 +403,12 @@
       return out;
     }
 
-    const RANK_RIJEN = '.transactions-container .transaction-row, table.list-table tbody tr';
-
-    function rankNamen() {
+    /* Leest de namen van de lijst die nu open staat (rank, geld, moorden, ...) */
+    function paginaNamen() {
       const out = [];
       let rows = [];
       for (const d of zoekDocumenten()) {
-        rows = d.querySelectorAll(RANK_RIJEN);
+        rows = d.querySelectorAll('.transactions-container .transaction-row');
         if (rows.length) break;
       }
       rows.forEach(r => {
@@ -543,6 +542,7 @@
 
       /* Velden invullen */
       const set = loadSet();
+      const set = loadSet();
       const inNaam = document.getElementById('victim-name') || document.querySelector('input[name="naam"]');
       const inKogels = document.getElementById('bullets-count') || document.querySelector('input[name="kogels"]');
       if (inNaam && !inNaam.value && naam) inNaam.value = naam;
@@ -588,8 +588,8 @@
       document.querySelectorAll('[data-dc-banner]').forEach(e => e.remove());
     }
 
-    /* ---------- Submenu: High Ranks ---------- */
-    function buildHighRanks(c) {
+    /* ---------- Submenu: Deze pagina openen ---------- */
+    function buildPaginaMenu(c) {
       c.innerHTML = `
         <label class="tk-veld">Aantal spelers (van boven af, 30 = rank 1-30)
           <input type="text" inputmode="numeric" class="tk-in" data-f="aantal" data-nodraft="1" autocomplete="off" spellcheck="false">
@@ -627,8 +627,8 @@
       q('open').addEventListener('click', () => {
         save();
         if (!aktief) return melding('Zet Dets Checker eerst aan', false);
-        const namen = rankNamen();
-        if (!namen.length) return melding('Open eerst de rank-lijst', false);
+        const namen = paginaNamen();
+        if (!namen.length) return melding('Open eerst een lijst (rank, geld, ...)', false);
         const n = parseInt(inA.value, 10);
         if (!(n > 0)) return melding('Vul een aantal in', false);
         const lijst = namen.slice(0, n);
@@ -642,7 +642,10 @@
       name: 'Dets Checker',
       desc: 'Opent kill-pagina\'s en kleurt/sluit ze op basis van de melding',
       default: false,
-      menus: [{ label: 'High Ranks', build: buildHighRanks }],
+      menus: [
+        { label: 'High Ranks', build: buildMenuVoor('rank') },
+        { label: 'Money',      build: buildMenuVoor('geld') }
+      ],
       start() {
         aktief = true;
         initKill();
