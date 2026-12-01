@@ -752,6 +752,7 @@
     const KEY_PONG = 'ghostPong';
     const KEY_OPEN = 'ghostOpening';
     const KEY_CLAIM = 'ghostClaim';
+    const KEY_CLOSE = 'ghostClose';
     const SS_PENDING = 'ghostPending';
     const PENDING_MAX = 60000;
     const MIN_MS = 30, MAX_MS = 80;
@@ -762,6 +763,7 @@
     let laatste = 0;
     let bezig = false;
     let laatsteId = null;
+    let closeListenerId = null;
     let autoTab = false;
 
     /* handmatige modus (onderduiken-pagina) */
@@ -994,6 +996,11 @@
         if (!remote || !nieuw) return;
         verwerk(nieuw);
       });
+      closeListenerId = GM_addValueChangeListener(KEY_CLOSE, (n, o, nieuw, remote) => {
+        if (!remote || !nieuw || !autoTab) return;       // alleen tabs die de toolkit zelf opende
+        if (Date.now() - nieuw.t > 5000) return;
+        planSluiten(Date.now() + 3000);                  // 3 seconden na "Boek over"
+      });
       initPingAntwoord();
     }
 
@@ -1058,7 +1065,7 @@
         save();
         clearTimeout(wacht);
         wacht = setTimeout(() => {
-          if (!cb.checked && inB.value.trim() && settings.ghost && !allesUit) zorgBankTab();
+                  if (inB.value.trim() && settings.ghost && !allesUit) zorgBankTab();
         }, 700);
       });
     }
@@ -1079,6 +1086,7 @@
         cleanups = [];
         if (listenerId !== null) { try { GM_removeValueChangeListener(listenerId); } catch (e) {} listenerId = null; }
         if (pingListenerId !== null) { try { GM_removeValueChangeListener(pingListenerId); } catch (e) {} pingListenerId = null; }
+        if (closeListenerId !== null) { try { GM_removeValueChangeListener(closeListenerId); } catch (e) {} closeListenerId = null; }
       }
     };
   })();
