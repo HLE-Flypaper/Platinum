@@ -2,9 +2,6 @@
 
 Small list of potential features
 
-### Rank dets checker
-STATUS: In the works
-
 ### Money dets checker
 STATUS: shouldn't be too hard to make once rank dets checker is out 
 
