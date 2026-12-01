@@ -24,7 +24,8 @@ So you don't waste unneccessary stuff to get to a higher rank
 Different menu colouring, copyright, where to put menu etc. 
 
 ### Counter checker
-So you don't miss when you're being hunted yourself
+So you don't miss when you're being hunted yourself.
+Probleem: Deze counters werken op image, niet op nummer.
 
 ### JTR ook achter contant op profiel?
 Weet niet in hoeverre dit nodig is, maar zou leuk kunnen zijn
