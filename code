@@ -308,10 +308,13 @@
         const link = atk ? atk.href
           : `${location.origin}/attack.php?x=${encodeURIComponent(naam)}&valid=${MELDING_VALID}`;
 
-        stuurDiscord(
-          `${naam} heeft nog ${MELDING_BIJ_SECONDEN} seconden beveiliging! Contant: ${cashTxt} Power: ${powerTxt} ${link}`,
-          claim
-        );
+  stuurDiscord(
+  `${naam} heeft nog ${MELDING_BIJ_SECONDEN} seconden beveiliging!\n` +
+  `Contant: ${cashTxt}\n` +
+  `Power: ${powerTxt}\n` +
+  `${link}`,
+  claim
+);
       });
     }
 
