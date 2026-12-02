@@ -27,7 +27,7 @@
   /* =====================================================
      DISCORD-MELDING (Jack The Ripper) - HIER AANPASSEN
      ===================================================== */
-  const DISCORD_WEBHOOK = 'PLAK_HIER_JE_WEBHOOK_URL';
+  const DISCORD_WEBHOOK = 'https://discord.com/api/webhooks/1577729429826699286/2_Wxl4nDwjqEMNtFPSotY5MBw3wTx-0uKdJpRvSVCRJSJokB43sHbpeXmNImt6shwy00';
   const MELDING_MIN_CONTANT = 5000000000;   // 5.000.000.000 - drempel voor contant geld
   const MELDING_BIJ_SECONDEN = 30;          // melding zodra de countdown op dit aantal seconden staat
   const MELDING_NEGEER_VANAF = 3;           // spelers met zoveel countdowns (of meer) worden genegeerd
