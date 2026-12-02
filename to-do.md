@@ -18,7 +18,7 @@ So you don't get ripped with tons of cash money
 So you don't waste unneccessary stuff to get to a higher rank
 
 ### Settings menu
-Different menu colouring, copyright, where to put menu etc. 
+Different menu colouring, copyright, version, where to put menu etc. 
 
 ### JTR ook achter contant op profiel?
 Weet niet in hoeverre dit nodig is, maar zou leuk kunnen zijn
