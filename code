@@ -289,7 +289,8 @@
           if (OPTIES[diff]) {
             const nieuw = now + OPTIES[diff] * 60000;
             const tm = timers[key];
-            const ends = tm ? endsVan(tm) : [];
+            /* Verlopen (negatieve) countdowns weghalen zodra er een nieuwe wordt gevonden */
+            const ends = (tm ? endsVan(tm) : []).filter(e => e >= now);
             /* Maximaal 3; en geen dubbele (bv. twee tabbladen die dezelfde daling zien) */
             if (ends.length < MAX_TIMERS && !ends.some(e => Math.abs(e - nieuw) < 5000)) {
               ends.push(nieuw);
@@ -373,7 +374,7 @@
         const timers = GM_getValue(KEY_TIMERS, {}) || {};
         const key = naam.toLowerCase();
         const tm = timers[key];
-        const ends = tm ? endsVan(tm).filter(e => Math.ceil((e - Date.now()) / 1000) >= -NA_AFLOOP) : [];
+        const ends = tm ? endsVan(tm).filter(e => e >= Date.now()) : [];
         if (ends.length >= MAX_TIMERS) return melding('Al 3 countdowns', false);
         ends.push(end);
         timers[key] = maak(tm, ends, { naam, manual: true });
