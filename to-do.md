@@ -58,3 +58,6 @@ Zodat er lekker veel huilende mensen in de pms komen
 
 ### Screenshot prevention
 Zodat mensen niet zien wat er gaande is als er een screenshot gemaakt wordt
+
+### Secondeduik
+Zodat je precies goed duikt
