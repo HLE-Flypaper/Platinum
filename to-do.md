@@ -49,3 +49,6 @@ Bij refresh van online leden/leden lijst automatisch hoge, nieuwe bedragen rippe
 
 ### Toevoegen Fruitmachine aan Ghostduik
 Zodat je ook in poker gewoon ghost kan duiken
+
+### Bv-race detector
+Zodat er lekker veel huilende mensen in de pms komen
