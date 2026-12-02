@@ -52,3 +52,6 @@ Zodat je ook in poker gewoon ghost kan duiken
 
 ### Bv-race detector
 Zodat er lekker veel huilende mensen in de pms komen
+
+### Screenshot prevention
+Zodat mensen niet zien wat er gaande is als er een screenshot gemaakt wordt
