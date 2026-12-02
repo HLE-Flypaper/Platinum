@@ -29,9 +29,6 @@ Weet niet in hoeverre dit nodig is, maar zou leuk kunnen zijn
 ### Snelle bank knop
 Zodat je niet twee keer op een knop hoeft te drukken als je ineens veel contant hebt
 
-### Snel bv huren
-Zodat je niet twee keer op een knop hoeft te drukken als je ineens bv moet huren
-
 ### Snel duiken
 Weet niet of dit mogelijk is 
 
