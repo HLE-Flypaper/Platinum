@@ -10,6 +10,9 @@
 // @grant        GM_deleteValue
 // @grant        GM_openInTab
 // @grant        window.close
+// @grant        GM_xmlhttpRequest
+// @connect      discord.com
+// @connect      discordapp.com
 // @grant        GM_addValueChangeListener
 // @grant        GM_removeValueChangeListener
 // @grant        GM_addStyle
@@ -20,6 +23,16 @@
 
 (function () {
   'use strict';
+
+  /* =====================================================
+     DISCORD-MELDING (Jack The Ripper) - HIER AANPASSEN
+     ===================================================== */
+  const DISCORD_WEBHOOK = 'PLAK_HIER_JE_WEBHOOK_URL';
+  const MELDING_MIN_CONTANT = 5000000000;   // 5.000.000.000 - drempel voor contant geld
+  const MELDING_BIJ_SECONDEN = 30;          // melding zodra de countdown op dit aantal seconden staat
+  const MELDING_NEGEER_VANAF = 3;           // spelers met zoveel countdowns (of meer) worden genegeerd
+  const MELDING_ALLEEN_LAATSTE = false;     // true = alleen melden bij de laatste countdown van een speler
+  const MELDING_VALID = '22f3cb38';         // reserve voor de aanvalslink (normaal wordt de link uit de lijst gehaald)
 
   const SETTINGS_KEY = 'toolkitSettings';
   const OFF_KEY = 'toolkitUit';
@@ -248,6 +261,60 @@
       return best;
     }
 
+    /* ---------- Discord-melding ---------- */
+    function stuurDiscord(tekst, claimKey) {
+      GM_xmlhttpRequest({
+        method: 'POST',
+        url: DISCORD_WEBHOOK,
+        headers: { 'Content-Type': 'application/json' },
+        data: JSON.stringify({ content: tekst, allowed_mentions: { parse: [] } }),
+        onerror: () => GM_deleteValue(claimKey),     // netwerkfout: volgende scan opnieuw proberen
+        ontimeout: () => GM_deleteValue(claimKey),
+        onload: r => { if (r.status === 429) GM_deleteValue(claimKey); }   // rate limit: opnieuw proberen
+      });
+    }
+
+    function controleerMelding(tr, naam, cash, cashTd, tm, now) {
+      if (!DISCORD_WEBHOOK || DISCORD_WEBHOOK.startsWith('PLAK_HIER')) return;
+      if (cash <= MELDING_MIN_CONTANT) return;
+
+      const ends = endsVan(tm);
+      if (!ends.length || ends.length >= MELDING_NEGEER_VANAF) return;
+      const kandidaten = MELDING_ALLEEN_LAATSTE ? [Math.max(...ends)] : ends;
+
+      kandidaten.forEach(e => {
+        const rest = Math.ceil((e - now) / 1000);
+        if (rest > MELDING_BIJ_SECONDEN || rest <= 0) return;
+
+        /* Eén melding per countdown, gedeeld tussen alle tabbladen */
+        const id = naam.toLowerCase() + '|' + e;
+        const claim = 'jtrA:' + id;
+        if (GM_getValue(claim, 0)) return;
+        GM_setValue(claim, now);
+
+        /* Oude meldingsmarkeringen opruimen (> 20 min) */
+        const ix = GM_getValue('jtrAIdx', {}) || {};
+        ix[id] = now;
+        for (const k in ix) {
+          if (now - ix[k] > 20 * 60000) { GM_deleteValue('jtrA:' + k); delete ix[k]; }
+        }
+        GM_setValue('jtrAIdx', ix);
+
+        const c = cashTd.cloneNode(true);
+        c.querySelectorAll('.jtr-timer').forEach(x => x.remove());
+        const cashTxt = c.textContent.trim();
+        const powerTxt = tr.children[3] ? tr.children[3].textContent.trim() : '?';
+        const atk = tr.querySelector('a.attack-button');
+        const link = atk ? atk.href
+          : `${location.origin}/attack.php?x=${encodeURIComponent(naam)}&valid=${MELDING_VALID}`;
+
+        stuurDiscord(
+          `${naam} heeft nog ${MELDING_BIJ_SECONDEN} seconden beveiliging! Contant: ${cashTxt} Power: ${powerTxt} ${link}`,
+          claim
+        );
+      });
+    }
+
     function scan() {
       /* Alleen werken in een document met de spelerslijst */
       const rows = document.querySelectorAll('table.list-table tbody tr');
@@ -310,6 +377,8 @@
         const tm = timers[key];
         let span = cashTd.querySelector('.jtr-timer');
         if (!tm) { if (span) span.remove(); return; }
+
+        controleerMelding(tr, naam, cash, cashTd, tm, now);
 
         if (!span) {
           span = document.createElement('span');
