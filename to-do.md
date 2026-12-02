@@ -64,3 +64,6 @@ Zodat je precies goed duikt
 
 ### Vliegduik
 Zodat je precies goed vliegt en duikt
+
+### Event melding
+Zodat je er geen mist tijdens domi 
