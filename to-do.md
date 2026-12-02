@@ -61,3 +61,6 @@ Zodat mensen niet zien wat er gaande is als er een screenshot gemaakt wordt
 
 ### Secondeduik
 Zodat je precies goed duikt
+
+### Vliegduik
+Zodat je precies goed vliegt en duikt
