@@ -11,6 +11,9 @@ have to find a way around that
 Much easier, but still the issue of familie aandelen
 not working properly
 
+### Familie Aandelen checker
+Mainly for Online leden hunt and Profielhunt to use
+
 ### BV notifications
 So you don't get ripped with tons of cash money
 
