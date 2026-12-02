@@ -5,7 +5,7 @@
 - Added manual Ghostduik module
 
 ## Version 0.3
-- Added checks to Groene Grenspolitie
+- Added backfire-checks to Groene Grenspolitie
 - Fixed JTR countdowns overlapping
 - Added Ghostduik module
 
