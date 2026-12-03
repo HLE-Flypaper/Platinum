@@ -1283,6 +1283,8 @@ const duikTellerModule = (() => {
     const KEY_LOCK = 'aandelenLock';             // zorgt dat maar 1 tabblad tegelijk controleert
     const KEY_LAST = 'aandelenLaatste';          // start van de laatste controleronde
     const KEY_QUEUE = 'aandelenWachtrij';        // Discord-berichten die niet verstuurd konden worden
+    const KEY_MEMBERS = 'aandelenLeden';     // { [familie in kleine letters]: { naam, leden: [...], t } }
+    const KEY_PLAYERS = 'aandelenSpelers';   // { [speler in kleine letters]: { naam, fam, famNaam, t } }
     const MY_ID = Math.random().toString(36).slice(2);
     const LOCK_TTL = 45000;
     const DELAY_MIN = 2000, DELAY_MAX = 3000;    // pauze tussen twee families
@@ -1341,20 +1343,94 @@ const duikTellerModule = (() => {
       return null;
     }
 
+// Leest de spelersnamen uit de ledentabel van een familiepagina
+function leesLeden(doc) {
+  const out = [];
+  doc.querySelectorAll('table.clan-members-table tbody tr').forEach(r => {
+    const a = (r.children[1] && r.children[1].querySelector('a[href*="profile.php"]')) || r.querySelector('a[href*="profile.php"]');
+    if (!a) return;
+    let n = '';
+    try { n = new URL(a.href, location.href).searchParams.get('x') || ''; } catch (e) {}
+    if (!n) n = a.textContent.trim();
+    if (n && !out.some(x => x.toLowerCase() === n.toLowerCase())) out.push(n);
+  });
+  return out;
+}
+
+// Wacht even tot de ledentabel is opgebouwd
+async function wachtOpLeden(ms) {
+  const eind = Date.now() + ms;
+  while (!stopped && Date.now() < eind) {
+    const l = leesLeden(document);
+    if (l.length) return l;
+    await sleep(250);
+  }
+  return [];
+}
+
+// Slaat de leden van een familie op en houdt de index speler -> familie bij
+function slaLedenOp(famNaam, leden) {
+  if (!leden || !leden.length) return;   // niets gelezen: bestaande gegevens niet wissen
+  const famKey = famNaam.toLowerCase();
+  const nu = Date.now();
+  const fams = GM_getValue(KEY_MEMBERS, {}) || {};
+  const sp = GM_getValue(KEY_PLAYERS, {}) || {};
+  const nieuw = new Set(leden.map(n => n.toLowerCase()));
+
+  /* Spelers die niet meer in deze familie zitten, uit de index halen */
+  const oud = fams[famKey];
+  if (oud) arr(oud.leden).forEach(n => {
+    const k = n.toLowerCase();
+    if (sp[k] && sp[k].fam === famKey && !nieuw.has(k)) delete sp[k];
+  });
+
+  /* Een speler die in een andere familie stond, wordt hier overschreven (hij is verhuisd) */
+  leden.forEach(n => { sp[n.toLowerCase()] = { naam: n, fam: famKey, famNaam, t: nu }; });
+  fams[famKey] = { naam: famNaam, leden, t: nu };
+  GM_setValue(KEY_MEMBERS, fams);
+  GM_setValue(KEY_PLAYERS, sp);
+}
+
     /* ---------- Draait IN een tabblad dat door de tracker is geopend ---------- */
-    async function scanPagina(id) {
-      const n = await wachtOpAandelen(10000);
-      GM_setValue(SCAN_PREFIX + id, n !== null ? { n } : { fout: 'Aandelen niet gevonden' });
-      window.close();   // terugval; de opener sluit het tabblad ook zelf
+  async function scanPagina(id) {
+  const n = await wachtOpAandelen(10000);
+  const leden = n !== null ? await wachtOpLeden(3000) : [];
+  GM_setValue(SCAN_PREFIX + id, n !== null ? { n, leden } : { fout: 'Aandelen niet gevonden' });
+  window.close();
+}
+    function toast(tekst, ok) {
+      const el = document.createElement('div');
+      el.textContent = '📈 ' + tekst;
+      el.style.cssText = `position:fixed;right:10px;bottom:10px;z-index:2147483000;padding:6px 10px;border-radius:6px;` +
+        `font:bold 12px sans-serif;background:#111;color:${ok ? '#0f0' : '#f55'};border:1px solid ${ok ? '#0f0' : '#f55'};pointer-events:none;`;
+      document.body.appendChild(el);
+      setTimeout(() => el.remove(), 4000);
+    }
+
+    /* Familienaam: eerst uit de pagina zelf (juiste hoofdletters), anders uit de URL */
+    function paginaNaam() {
+      const el = document.querySelector('.clan-header .clan-name');   // eerste = familienaam; de tweede is "Familie Leden"
+      const n = el ? el.textContent.trim() : '';
+      if (n) return n;
+      return (new URLSearchParams(location.search).get('x') || '').trim();
     }
 
     /* ---------- Draait bij een handmatig bezoek aan een familiepagina ---------- */
-    async function registreerBezoek() {
-      const naam = (new URLSearchParams(location.search).get('x') || '').trim();
-      if (!naam) return;   // zonder ?x=naam weten we niet om welke familie het gaat
-      const n = await wachtOpAandelen(10000);
-      if (n !== null) await verwerk(naam, n, 'handmatig');
-    }
+async function registreerBezoek() {
+  const n = await wachtOpAandelen(10000);
+  if (n === null) return toast('Aandelen niet gevonden op deze pagina', false);
+  const naam = paginaNaam();
+  if (!naam) return toast('Familienaam niet gevonden', false);
+  try {
+    const leden = await wachtOpLeden(3000);
+    slaLedenOp(naam, leden);
+    await verwerk(naam, n, 'handmatig');
+    toast(`Geregistreerd: ${naam} · ${punten(n)} · ${leden.length} leden`, true);
+  } catch (e) {
+    console.error('aandelen', e);
+    toast('Fout bij registreren: ' + (e.message || e), false);
+  }
+}
 
     /* ---------- Discord ---------- */
     function stuur(url, tekst) {
@@ -1448,7 +1524,7 @@ const duikTellerModule = (() => {
           const r = GM_getValue(key, null);
           if (r) {
             if (r.fout) throw new Error(r.fout);
-            return r.n;
+            return r;
           }
           await sleep(250);
         }
@@ -1476,19 +1552,20 @@ const duikTellerModule = (() => {
       try {
         for (let i = 0; i < fams.length; i++) {
           if (stopped || !heeftLock()) return;
-          const naam = fams[i];
-          let n = null, fout = null;
-          try { n = await haalOp(naam); } catch (e) { fout = e.message || 'Fout'; }
+const naam = fams[i];
+let res = null, fout = null;
+try { res = await haalOp(naam); } catch (e) { fout = e.message || 'Fout'; }
 
-          if (fout) {
-            const data = GM_getValue(KEY_DATA, {}) || {};
-            const key = naam.toLowerCase();
-            data[key] = Object.assign({ naam }, data[key], { fout });
-            GM_setValue(KEY_DATA, data);
-          } else {
-            await verwerk(naam, n, 'automatisch');
-          }
-          if (i < fams.length - 1) await pauze();
+if (fout) {
+  const data = GM_getValue(KEY_DATA, {}) || {};
+  const key = naam.toLowerCase();
+  data[key] = Object.assign({ naam }, data[key], { fout });
+  GM_setValue(KEY_DATA, data);
+} else {
+  slaLedenOp(naam, res.leden);
+  await verwerk(naam, res.n, 'automatisch');
+}
+if (i < fams.length - 1) await pauze();
         }
       } finally {
         openTabs.forEach(sluit);   // vangnet: niets blijft open staan
@@ -1664,6 +1741,16 @@ const duikTellerModule = (() => {
       },
       /* Elke waarneming, ook zonder verandering */
       log: () => arr(GM_getValue(KEY_LOG, [])),
+      /* In welke familie zit deze speler? Geeft de familienaam of null */
+      familieVan: speler => {
+        const s = (GM_getValue(KEY_PLAYERS, {}) || {})[String(speler).toLowerCase()];
+        return s ? s.famNaam : null;
+      },
+      /* Alle bekende spelers van een familie */
+      leden: fam => {
+        const f = (GM_getValue(KEY_MEMBERS, {}) || {})[String(fam).toLowerCase()];
+        return f ? f.leden.slice() : [];
+      },
       /* cb(wijziging) wordt aangeroepen bij elke nieuwe verandering, in alle tabbladen. Geeft een stopfunctie terug. */
       onChange: cb => {
         const id = GM_addValueChangeListener(KEY_CHANGES, (k, o, nw) => {
@@ -1674,7 +1761,6 @@ const duikTellerModule = (() => {
         return () => GM_removeValueChangeListener(id);
       }
     };
-
     return {
       id: 'aandelen',
       name: 'Aandelen-tracker',
