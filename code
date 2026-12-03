@@ -2198,6 +2198,7 @@ const duikTellerModule = (() => {
 
         const key = naam.toLowerCase();
         const prev = snap[key];
+        if (prev && prev.c > cash) console.log('[hunting] daling', naam, prev.c - cash, 'tarief', tarief(naam).perUur);
         if (prev && nu - prev.t <= MAX_GAP && prev.c > cash) {
           const diff = prev.c - cash;
           const tf = tarief(naam);   // alleen opzoeken als het geld echt is gedaald
