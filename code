@@ -2074,6 +2074,8 @@ const duikTellerModule = (() => {
     const MAX_QUEUE = 50;
     const TIJD_CORRECTIE_MS = 150;       // "Gezien om" wordt zoveel ms eerder getoond
     const WAARSCHUW_MIN_CONTANT = 3000000000000;   // waarschuwing bij een onderduik met meer contant dan dit
+    const KEY_DUIKEN = 'ohDuiken';       // { [naam in kleine letters]: { naam, ends: [eindtijden in ms] } }
+    const PROFIEL_TOP = 90;              // afstand van de bovenkant in px (onder de topbalk); pas aan als het overlapt
 
     let scanIv = null, flushIv = null, flushing = false;
 
@@ -2150,6 +2152,23 @@ const duikTellerModule = (() => {
       } finally { flushing = false; }
     }
 
+    /* Eindtijd van een onderduik bewaren; verlopen eindtijden (> 1 min geleden) worden opgeruimd */
+    function opslaanDuik(naam, eind) {
+      const nu = Date.now();
+      const alle = GM_getValue(KEY_DUIKEN, {}) || {};
+      for (const k in alle) {
+        alle[k].ends = arr(alle[k].ends).filter(e => e > nu - 60000);
+        if (!alle[k].ends.length) delete alle[k];
+      }
+      const key = naam.toLowerCase();
+      const rec = alle[key] || { naam, ends: [] };
+      if (!rec.ends.some(e => Math.abs(e - eind) < 5000)) rec.ends.push(eind);   // geen dubbele
+      rec.ends.sort((a, b) => a - b);
+      alle[key] = rec;
+      GM_setValue(KEY_DUIKEN, alle);
+      opslaanDuik(naam, gezien + uren * 3600000);
+    }
+
     function melden(naam, prevC, cash, uren, tf, prevT, detT) {
       const nu = detT;
       const gezien = detT - TIJD_CORRECTIE_MS;
@@ -2218,6 +2237,59 @@ const duikTellerModule = (() => {
        GM_setValue(KEY_LAATSTE, nu);
        if (dirty) GM_setValue(KEY_SNAP, snap);
     }
+    /* ---------- Profielpagina: vak met de onderduik-eindtijden ---------- */
+    let boxEl = null, boxIv = null;
+
+    const duur = s => {
+      const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+      return (h ? h + ':' + pad(m) : m) + ':' + pad(x);
+    };
+
+    function startProfiel() {
+      const naam = (new URLSearchParams(location.search).get('x') || '').trim();
+      if (!naam) return;
+      const key = naam.toLowerCase();
+
+      boxEl = document.createElement('div');
+      boxEl.id = 'oh-profiel';
+      boxEl.style.cssText = `position:fixed;top:${PROFIEL_TOP}px;right:10px;z-index:2147483000;min-width:150px;padding:8px 10px;` +
+        'background:rgba(17,17,17,.92);color:#eee;border:1px solid #0f0;border-radius:8px;font:12px/1.4 sans-serif;pointer-events:none;';
+      document.body.appendChild(boxEl);
+
+      const teken = () => {
+        if (!boxEl) return;
+        const nu = Date.now();
+        const rec = (GM_getValue(KEY_DUIKEN, {}) || {})[key];
+        const ends = arr(rec && rec.ends).filter(e => e > nu).sort((a, b) => a - b);
+
+        boxEl.textContent = '';
+        const kop = document.createElement('div');
+        kop.textContent = '🕵️ Onderduik tot';
+        kop.style.cssText = 'font-weight:bold;color:#0f0;margin-bottom:4px;';
+        boxEl.appendChild(kop);
+
+        if (!ends.length) {
+          const leeg = document.createElement('div');
+          leeg.textContent = 'Geen bekende onderduik';
+          leeg.style.color = '#999';
+          boxEl.appendChild(leeg);
+          return;
+        }
+        ends.forEach(e => {
+          const rij = document.createElement('div');
+          const morgen = new Date(e).getDate() !== new Date(nu).getDate() ? ' (morgen)' : '';
+          rij.textContent = `${klok(e)}${morgen} [${duur(Math.ceil((e - nu) / 1000))}]`;
+          boxEl.appendChild(rij);
+        });
+      };
+      teken();
+      boxIv = setInterval(teken, 1000);
+    }
+
+    function stopProfiel() {
+      if (boxIv) { clearInterval(boxIv); boxIv = null; }
+      if (boxEl) { boxEl.remove(); boxEl = null; }
+    }
 
     /* ---------- Submenu ---------- */
     function buildMenu(c) {
@@ -2256,11 +2328,13 @@ const duikTellerModule = (() => {
       menus: [{ label: 'Tarief & test', build: buildMenu }],
       start() {
         if (/\/list\.php$/i.test(location.pathname)) { scan(); scanIv = setInterval(scan, SCAN_MS); }
+        if (/\/profile\.php$/i.test(location.pathname)) startProfiel();
         if (isTop) { flush(); flushIv = setInterval(flush, 1000); }
       },
       stop() {
         if (scanIv) { clearInterval(scanIv); scanIv = null; }
         if (flushIv) { clearInterval(flushIv); flushIv = null; }
+        stopProfiel();
       }
     };
   })();
