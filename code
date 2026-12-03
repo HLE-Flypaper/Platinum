@@ -1290,7 +1290,9 @@ const duikTellerModule = (() => {
     const KEY_CFG = 'aandelenCfg';               // { minuten }
     const KEY_LOCK = 'aandelenLock';             // zorgt dat maar 1 tabblad tegelijk controleert
     const KEY_LAST = 'aandelenLaatste';          // start van de laatste controleronde
-    const KEY_QUEUE = 'aandelenWachtrij';        // Discord-berichten die niet verstuurd konden worden
+    const KEY_QUEUE = 'aandelenWachtrij2';       // nieuwe wachtrij (oude tabbladen komen hier niet aan)
+    const KEY_QUEUE_OUD = 'aandelenWachtrij';    // wordt eenmalig overgenomen
+    const KEY_BACKOFF = 'aandelenBackoff';       // na een mislukte verzending even niet opnieuw proberen
     const KEY_MEMBERS = 'aandelenLeden';         // { [familie in kleine letters]: { naam, leden: [...], t } }
     const KEY_PLAYERS = 'aandelenSpelers';       // { [speler in kleine letters]: { naam, fam, famNaam, t } }
     const KEY_SYNC = 'aandelenSync';             // tijdstip van de laatste synchronisatie
@@ -1614,40 +1616,47 @@ const duikTellerModule = (() => {
     }
 
     async function verstuurWachtrij() {
-      if (Date.now() - PAGE_T0 < 3000) return;   // pas versturen als de pagina even openstaat
+      if (Date.now() - PAGE_T0 < 3000) return;          // pas versturen als de pagina even openstaat
       if (flushing) return;
+      if (Date.now() < GM_getValue(KEY_BACKOFF, 0)) return;
       if (Date.now() - GM_getValue(KEY_FLUSH, 0) < 8000) return;   // een ander tabblad is bezig
       flushing = true;
       try {
-        /* Oude berichten (alleen tekst) omzetten naar het nieuwe formaat */
-        let q0 = arr(GM_getValue(KEY_QUEUE, []));
-        if (q0.some(x => typeof x === 'string')) {
-          q0 = q0.map(x => typeof x === 'string' ? { id: 'oud_' + Math.random().toString(36).slice(2), tekst: x, c: true } : x);
-          GM_setValue(KEY_QUEUE, q0);
+        /* Oude wachtrij overnemen (tekst of object) en daarna weggooien */
+        const oud = arr(GM_getValue(KEY_QUEUE_OUD, []));
+        if (oud.length) {
+          const nieuw = arr(GM_getValue(KEY_QUEUE, []));
+          oud.forEach(x => {
+            const it = typeof x === 'string' ? { id: 'oud_' + Math.random().toString(36).slice(2), tekst: x, c: true } : x;
+            if (it && typeof it.tekst === 'string' && it.id && !nieuw.some(y => y.id === it.id)) nieuw.push(it);
+          });
+          GM_setValue(KEY_QUEUE, nieuw.slice(-MAX_QUEUE));
         }
+        if (GM_getValue(KEY_QUEUE_OUD, null) !== null) GM_deleteValue(KEY_QUEUE_OUD);
+
         for (let guard = 0; guard < 60; guard++) {
           if (stopped) return;
-          const q = arr(GM_getValue(KEY_QUEUE, []));
-          if (!q.length) return;
+          const q = arr(GM_getValue(KEY_QUEUE, [])).filter(x => x && typeof x.tekst === 'string' && x.id);
+          if (!q.length) { GM_setValue(KEY_QUEUE, []); return; }
           GM_setValue(KEY_FLUSH, Date.now());
           const it = q[0];
-          const verwijder = () => GM_setValue(KEY_QUEUE, arr(GM_getValue(KEY_QUEUE, [])).filter(x => x.id !== it.id));
+          const verwijder = () => GM_setValue(KEY_QUEUE, arr(GM_getValue(KEY_QUEUE, [])).filter(x => x && x.id !== it.id));
 
           if (!it.c) {   // nog niet geclaimd
             const g = await fbClaim(it.id);
             if (g === false) { console.log('[aandelen] melding', it.id, '→ al door iemand anders gemeld'); verwijder(); continue; }
             const nu = arr(GM_getValue(KEY_QUEUE, []));
-            const x = nu.find(y => y.id === it.id);
-            if (x) { x.c = true; GM_setValue(KEY_QUEUE, nu); }   // onthouden: bij een mislukte verzending niet opnieuw claimen
+            const x = nu.find(y => y && y.id === it.id);
+            if (x) { x.c = true; GM_setValue(KEY_QUEUE, nu); }
           }
 
           const url = await haalWebhook();
-          if (!geldigeWebhook(url)) { console.warn('[aandelen] geen webhook in de database (config/webhook), bericht blijft in de wachtrij'); return; }
+          if (!geldigeWebhook(url)) { console.warn('[aandelen] geen webhook in de database (config/webhook), bericht blijft in de wachtrij'); GM_setValue(KEY_BACKOFF, Date.now() + 30000); return; }
           const ok = await stuur(url, it.tekst);
           console.log('[aandelen] discord verstuurd:', ok, it.id);
-          if (!ok) return;   // blijft in de wachtrij, volgende poging over 5 s
+          if (!ok) { GM_setValue(KEY_BACKOFF, Date.now() + 30000); return; }   // 30 s rust, geen spam
           verwijder();
-          await sleep(700);  // ruim binnen de Discord-limiet
+          await sleep(700);   // ruim binnen de Discord-limiet
         }
       } finally {
         flushing = false;
@@ -1980,6 +1989,8 @@ const duikTellerModule = (() => {
           lijst.appendChild(meer);
         }
       };
+      renderGezien()
+}
 
     /* ---------- Koppeling voor andere modules ---------- */
     const api = {
