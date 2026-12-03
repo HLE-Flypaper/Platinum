@@ -2166,7 +2166,6 @@ const duikTellerModule = (() => {
       rec.ends.sort((a, b) => a - b);
       alle[key] = rec;
       GM_setValue(KEY_DUIKEN, alle);
-      opslaanDuik(naam, gezien + uren * 3600000);
     }
 
     function melden(naam, prevC, cash, uren, tf, prevT, detT) {
@@ -2178,6 +2177,7 @@ const duikTellerModule = (() => {
       seen[id] = nu;
       for (const k in seen) if (nu - seen[k] > 600000) delete seen[k];
       GM_setValue(KEY_SEEN, seen);
+      opslaanDuik(naam, gezien + uren * 3600000);
 
       const diff = prevC - cash;
       const regels = [
