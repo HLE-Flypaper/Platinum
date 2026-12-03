@@ -4,7 +4,7 @@ Small list of potential features
 
 ### Online leden hunt
 The big one. I want this one to work properly and consistently. 
-Current issues maainly involve familie aandelen checks, so I'll
+Current issues mainly involve familie aandelen checks, so I'll
 have to find a way around that
 
 ### Profielhunt
