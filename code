@@ -2168,6 +2168,18 @@ const duikTellerModule = (() => {
       GM_setValue(KEY_DUIKEN, alle);
     }
 
+    /* HH:MM:SS (of HH:MM) -> eerstvolgende moment met die lokale kloktijd (vandaag, of morgen als het al geweest is) */
+    function parseTijd(str) {
+      const m = /^\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$/.exec(str || '');
+      if (!m) return null;
+      const h = +m[1], mi = +m[2], s = +(m[3] || 0);
+      if (h > 23 || mi > 59 || s > 59) return null;
+      const d = new Date();
+      d.setHours(h, mi, s, 0);
+      if (d.getTime() <= Date.now()) d.setDate(d.getDate() + 1);
+      return d.getTime();
+    }
+
     function melden(naam, prevC, cash, uren, tf, prevT, detT) {
       const nu = detT;
       const gezien = detT - TIJD_CORRECTIE_MS;
@@ -2239,6 +2251,7 @@ const duikTellerModule = (() => {
     }
     /* ---------- Profielpagina: vak met de onderduik-eindtijden ---------- */
     let boxEl = null, boxIv = null;
+    let hIv = null;   // timer voor de lijst met handmatige tijden in het menu
 
     const duur = s => {
       const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
@@ -2302,6 +2315,18 @@ const duikTellerModule = (() => {
           <button type="button" class="tk-btn" data-f="test">Testbericht</button>
         </div>
         <div class="tk-msg" data-f="msg" style="margin-top:6px"></div>
+        <hr style="border:0;border-top:1px solid #333;margin:10px 0">
+        <label class="tk-veld">Onderduik handmatig toevoegen: gebruikersnaam
+          <input type="text" class="tk-in" data-f="hnaam" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="tk-veld">Einde onderduik (UU:MM:SS)
+          <input type="text" class="tk-in" data-f="htijd" placeholder="01:18:20" autocomplete="off" spellcheck="false">
+        </label>
+        <div class="tk-sub-rij">
+          <button type="button" class="tk-btn" data-f="hadd">Toevoegen</button>
+          <span class="tk-msg" data-f="hmsg"></span>
+        </div>
+        <div class="tk-lijst" data-f="hlijst"></div>
         <div class="tk-hint">Vergelijkt het contant geld op de ledenlijst tussen twee metingen. Een daling gelijk aan uren × tarief (1 tot 10 uur) wordt gemeld. Tarief = max($1.000, aandelen van de familie × 10) per uur.</div>`;
       const q = f => c.querySelector(`[data-f="${f}"]`);
       const inNaam = q('naam'), msg = q('msg');
@@ -2318,6 +2343,61 @@ const duikTellerModule = (() => {
         const ok = await stuur('Online Hunting: testbericht');
         zeg(ok ? 'Verzonden' : 'Mislukt', ok);
       });
+
+      /* ---- Handmatige onderduik ---- */
+      const hNaam = q('hnaam'), hTijd = q('htijd'), hMsg = q('hmsg'), hLijst = q('hlijst');
+      const hzeg = (t, ok) => {
+        hMsg.textContent = t;
+        hMsg.style.color = ok ? '#0f0' : '#f55';
+        setTimeout(() => { if (hMsg.textContent === t) hMsg.textContent = ''; }, 3000);
+      };
+
+      const renderHandmatig = () => {
+        const nu = Date.now();
+        const alle = GM_getValue(KEY_DUIKEN, {}) || {};
+        const rijen = [];
+        Object.values(alle).forEach(r => arr(r.ends).filter(e => e > nu).forEach(e => rijen.push({ naam: r.naam, eind: e })));
+        rijen.sort((a, b) => a.eind - b.eind);
+        hLijst.innerHTML = '';
+        rijen.forEach(r => {
+          const rij = document.createElement('div');
+          rij.className = 'tk-lrij';
+          const tekst = document.createElement('span');
+          tekst.textContent = `${r.naam} · ${klok(r.eind)} [${duur(Math.ceil((r.eind - nu) / 1000))}]`;
+          const del = document.createElement('button');
+          del.type = 'button';
+          del.className = 'tk-x';
+          del.textContent = '×';
+          del.title = 'Verwijderen';
+          del.addEventListener('click', () => {
+            const a = GM_getValue(KEY_DUIKEN, {}) || {};
+            const k = r.naam.toLowerCase();
+            if (a[k]) {
+              a[k].ends = arr(a[k].ends).filter(e => e !== r.eind);
+              if (!a[k].ends.length) delete a[k];
+              GM_setValue(KEY_DUIKEN, a);
+            }
+            renderHandmatig();
+          });
+          rij.append(tekst, del);
+          hLijst.appendChild(rij);
+        });
+      };
+
+      const toevoegen = () => {
+        const naam = hNaam.value.trim();
+        const eind = parseTijd(hTijd.value);
+        if (!naam) return hzeg('Vul een naam in', false);
+        if (eind === null) return hzeg('Tijd moet UU:MM:SS zijn', false);
+        opslaanDuik(naam, eind);
+        hNaam.value = ''; hTijd.value = '';
+        hzeg('Toegevoegd', true);
+        renderHandmatig();
+      };
+      q('hadd').addEventListener('click', toevoegen);
+      [hNaam, hTijd].forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') toevoegen(); }));
+      renderHandmatig();
+      hIv = setInterval(renderHandmatig, 1000);
     }
 
     return {
@@ -2334,6 +2414,7 @@ const duikTellerModule = (() => {
       stop() {
         if (scanIv) { clearInterval(scanIv); scanIv = null; }
         if (flushIv) { clearInterval(flushIv); flushIv = null; }
+        if (hIv) { clearInterval(hIv); hIv = null; }
         stopProfiel();
       }
     };
