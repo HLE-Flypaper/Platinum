@@ -38,6 +38,7 @@
   const OFF_KEY = 'toolkitUit';
   const KILL_KEY = 'toolkitKilled';
   const isTop = window.top === window.self;
+  const isScan = /\/clanprofile\.php$/.test(location.pathname) && /^#aandelen-scan=\w+$/.test(location.hash);
 
   /* =====================================================
      KILLSWITCH-CHECK: als gedood, doe verder niets
@@ -1459,49 +1460,61 @@ async function haalOp(naam) {
 
     const stopMenuTimer = () => { if (menuTimer) { clearInterval(menuTimer); menuTimer = null; } };
 
-    /* ---------- Submenu 1: families kiezen ---------- */
-    function buildFamilies(c) {
-      c.innerHTML = `
-        <label class="tk-veld">Familienaam (zoals in de URL, bv. Memento-mori)
-          <input type="text" class="tk-in" data-f="naam" autocomplete="off" spellcheck="false">
-        </label>
-        <div class="tk-sub-rij">
-          <button type="button" class="tk-btn" data-f="add">Toevoegen</button>
-          <button type="button" class="tk-btn" data-f="nu">Nu controleren</button>
-          <span class="tk-msg" data-f="msg"></span>
-        </div>
-        <div class="tk-lijst" data-f="lijst"></div>`;
+function buildFamilies(c) {
+  c.innerHTML = `
+    <label class="tk-veld">Familienaam (zoals in de URL, bv. Memento-mori)
+      <input type="text" class="tk-in" data-f="naam" autocomplete="off" spellcheck="false">
+    </label>
+    <div class="tk-sub-rij">
+      <button type="button" class="tk-btn" data-f="add">Toevoegen</button>
+      <button type="button" class="tk-btn" data-f="nu">Nu controleren</button>
+      <button type="button" class="tk-btn" data-f="test">Testbericht</button>
+      <span class="tk-msg" data-f="msg"></span>
+    </div>
+    <label class="tk-veld">Controleer elke (minuten)
+      <input type="text" inputmode="numeric" class="tk-in" data-f="min" data-nodraft="1" autocomplete="off" spellcheck="false">
+    </label>
+    <div class="tk-lijst" data-f="lijst"></div>
+    <div class="tk-hint">De eerste meting van een familie wordt alleen opgeslagen. Berichten volgen pas bij een verandering.</div>`;
 
-      const q = f => c.querySelector(`[data-f="${f}"]`);
-      const inNaam = q('naam'), msg = q('msg'), lijst = q('lijst');
+  const q = f => c.querySelector(`[data-f="${f}"]`);
+  const inNaam = q('naam'), inMin = q('min'), msg = q('msg'), lijst = q('lijst');
 
-      const melding = (t, ok) => {
-        msg.textContent = t;
-        msg.style.color = ok ? '#0f0' : '#f55';
-        setTimeout(() => { if (msg.textContent === t) msg.textContent = ''; }, 3000);
-      };
+  inMin.value = loadCfg().minuten;
+  inMin.addEventListener('input', () => {
+    const m = parseInt(inMin.value, 10);
+    GM_setValue(KEY_CFG, { minuten: m >= 1 ? m : 5 });
+  });
 
-      function add() {
-        const naam = inNaam.value.trim();
-        if (!/^[\w-]{1,40}$/.test(naam)) return melding('Ongeldige naam', false);
-        const fams = loadFam();
-        if (fams.some(f => f.toLowerCase() === naam.toLowerCase())) return melding('Staat er al in', false);
-        fams.push(naam);
-        GM_setValue(KEY_FAM, fams);
-        GM_setValue(KEY_LAST, 0);   // meteen controleren
-        inNaam.value = '';
-        melding('Toegevoegd', true);
-        renderList();
-      }
+  const melding = (t, ok) => {
+    msg.textContent = t;
+    msg.style.color = ok ? '#0f0' : '#f55';
+    setTimeout(() => { if (msg.textContent === t) msg.textContent = ''; }, 3000);
+  };
 
-      q('add').addEventListener('click', add);
-      inNaam.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
-      q('nu').addEventListener('click', () => {
-        if (!loadFam().length) return melding('Geen families', false);
-        GM_setValue(KEY_LAST, 0);
-        melding('Wordt gecontroleerd...', true);
-      });
+  function add() {
+    const naam = inNaam.value.trim();
+    if (!/^[\w-]{1,40}$/.test(naam)) return melding('Ongeldige naam', false);
+    const fams = loadFam();
+    if (fams.some(f => f.toLowerCase() === naam.toLowerCase())) return melding('Staat er al in', false);
+    fams.push(naam);
+    GM_setValue(KEY_FAM, fams);
+    GM_setValue(KEY_LAST, 0);   // meteen controleren
+    inNaam.value = '';
+    melding('Toegevoegd', true);
+    renderList();
+  }
 
+  q('add').addEventListener('click', add);
+  inNaam.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
+  q('nu').addEventListener('click', () => {
+    if (!loadFam().length) return melding('Geen families', false);
+    GM_setValue(KEY_LAST, 0);
+    melding('Wordt gecontroleerd...', true);
+  });
+  q('test').addEventListener('click', async () => {
+    melding((await stuur(WEBHOOK, 'Aandelen-tracker: testbericht')) ? 'Verzonden' : 'Mislukt', true);
+  });
       renderList = () => {
         const fams = loadFam();
         const data = GM_getValue(KEY_DATA, {}) || {};
@@ -1545,39 +1558,6 @@ async function haalOp(naam) {
       renderList();
     }
 
-    /* ---------- Submenu 2: Discord + interval ---------- */
-function buildInstellingen(c) {
-  c.innerHTML = `
-    <label class="tk-veld">Controleer elke (minuten)
-      <input type="text" inputmode="numeric" class="tk-in" data-f="min" data-nodraft="1" autocomplete="off" spellcheck="false">
-    </label>
-    <div class="tk-sub-rij">
-      <button type="button" class="tk-btn" data-f="test">Testbericht</button>
-      <span class="tk-msg" data-f="msg"></span>
-    </div>
-    <div class="tk-hint">De eerste meting van een familie wordt alleen opgeslagen. Berichten volgen pas bij een verandering.</div>`;
-
-  const q = f => c.querySelector(`[data-f="${f}"]`);
-  const inMin = q('min'), msg = q('msg');
-  inMin.value = loadCfg().minuten;
-
-  const save = () => {
-    const m = parseInt(inMin.value, 10);
-    GM_setValue(KEY_CFG, { minuten: m >= 1 ? m : 5 });
-  };
-  inMin.addEventListener('input', save);
-
-  const melding = (t, ok) => {
-    msg.textContent = t;
-    msg.style.color = ok ? '#0f0' : '#f55';
-    setTimeout(() => { if (msg.textContent === t) msg.textContent = ''; }, 4000);
-  };
-
-  q('test').addEventListener('click', async () => {
-    save();
-    melding((await stuur(WEBHOOK, 'Aandelen-tracker: testbericht')) ? 'Verzonden' : 'Mislukt', true);
-  });
-}
     return {
       id: 'aandelen',
       name: 'Aandelen-tracker',
@@ -1591,17 +1571,16 @@ function buildInstellingen(c) {
             stopMenuTimer();
             if (open) { renderList(); menuTimer = setInterval(renderList, 2000); }
           }
-        },
-        { label: 'Interval', build: buildInstellingen }
+        }
       ],
-      onMenuToggle(open) { if (!open) stopMenuTimer(); },   // voor de killswitch
-start() {
-  if (scanId) { scanPagina(scanId); return; }   // geopend door de tracker: alleen uitlezen
-  if (!isTop) return;
-  stopped = false;
-  loop = setInterval(tick, 5000);
-  tick();
-},
+      onMenuToggle(open) { if (!open) stopMenuTimer(); },
+      start() {
+        if (scanId) { scanPagina(scanId); return; }
+        if (!isTop) return;
+        stopped = false;
+        loop = setInterval(tick, 5000);
+        tick();
+      },
       stop() {
         stopped = true;
         if (loop) { clearInterval(loop); loop = null; }
@@ -1643,10 +1622,10 @@ const aandelen = d['memento-mori'] && d['memento-mori'].aandelen;   // bv. 69964
   // Modules met "runOn" (regex) tonen overal in het menu, maar draaien alleen op matchende pagina's
   const magDraaien = m => !m.runOn || m.runOn.test(location.pathname);
 
-  function applyAll() {
-    if (killed) return;
-    MODULES.forEach(m => apply(m, !allesUit && !!settings[m.id] && magDraaien(m)));
-  }
+function applyAll() {
+  if (killed) return;
+  MODULES.forEach(m => apply(m, !allesUit && !!settings[m.id] && magDraaien(m) && (!isScan || m.id === 'aandelen')));
+}
 
   /* =====================================================
      KILLSWITCH: alles opruimen
