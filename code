@@ -1562,27 +1562,38 @@ async function haalOp(naam) {
 
     /* ---------- Een controleronde ---------- */
     async function cyclus() {
-  const naam = fams[i];
-const t0 = Date.now();
-let res = null, tab = null, fout = null;
-try { const x = await haalOp(naam); res = x.r; tab = x.tab; } catch (e) { fout = e.message || 'Fout'; }
-const t1 = Date.now();
+      const cfg = loadCfg();
+      const fams = loadFam();
+      await verstuurWachtrij(cfg);
+      try {
+        for (let i = 0; i < fams.length; i++) {
+          if (stopped || !heeftLock()) return;
+          const naam = fams[i];
+          const t0 = Date.now();
+          let res = null, tab = null, fout = null;
+          try { const x = await haalOp(naam); res = x.r; tab = x.tab; } catch (e) { fout = e.message || 'Fout'; }
+          const t1 = Date.now();
 
-try {
-  if (fout) {
-    const data = GM_getValue(KEY_DATA, {}) || {};
-    const key = naam.toLowerCase();
-    data[key] = Object.assign({ naam }, data[key], { fout });
-    GM_setValue(KEY_DATA, data);
-  } else {
-    slaLedenOp(naam, res.leden);
-    await verwerk(naam, res.n, 'automatisch');
-  }
-  console.log(`[aandelen] ${naam}: pagina gelezen na ${t1 - t0} ms, verwerkt na ${Date.now() - t1} ms${fout ? ' (fout: ' + fout + ')' : ''}`);
-  if (i < fams.length - 1) await pauze();
-} finally {
-  if (tab) sluit(tab);   // vlak voor de volgende familie (of aan het einde van de ronde)
-}
+          try {
+            if (fout) {
+              const data = GM_getValue(KEY_DATA, {}) || {};
+              const key = naam.toLowerCase();
+              data[key] = Object.assign({ naam }, data[key], { fout });
+              GM_setValue(KEY_DATA, data);
+            } else {
+              slaLedenOp(naam, res.leden);
+              await verwerk(naam, res.n, 'automatisch');
+            }
+            console.log(`[aandelen] ${naam}: pagina gelezen na ${t1 - t0} ms, verwerkt na ${Date.now() - t1} ms${fout ? ' (fout: ' + fout + ')' : ''}`);
+            if (i < fams.length - 1) await pauze();
+          } finally {
+            if (tab) sluit(tab);   // vlak voor de volgende familie (of aan het einde van de ronde)
+          }
+        }
+      } finally {
+        openTabs.forEach(sluit);   // vangnet: niets blijft open staan
+      }
+    }
     async function tick() {
       if (stopped || running) return;
       const cfg = loadCfg();
@@ -1786,7 +1797,6 @@ try {
       start() {
         stopped = false;
         if (isScan) { scanPagina(); return; }   // tabblad door de tracker geopend: alleen uitlezen
-        if (scanId) { scanPagina(scanId); return; }   // tabblad door de tracker geopend: alleen uitlezen
         if (/\/clanprofile\.php$/i.test(location.pathname)) registreerBezoek();   // handmatig bezoek
         if (!isTop) return;
         loop = setInterval(tick, 5000);
