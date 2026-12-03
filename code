@@ -1313,6 +1313,7 @@ const duikTellerModule = (() => {
     let renderList = () => {};
     let renderGezien = () => {};
     let whCache = { url: '', t: 0 };
+    let flushing = false;
     const openTabs = new Set();
 
     const uid = (() => {
@@ -1597,17 +1598,6 @@ const duikTellerModule = (() => {
       });
     }
 
-    /* Meldt via de gedeelde webhook; per claim gaat er maar één bericht uit, ongeacht hoeveel mensen het script draaien */
-    async function meldGedeeld(claimId, tekst) {
-      const gewonnen = await fbClaim(claimId);
-      console.log('[aandelen] melding', claimId, gewonnen === false ? '→ al door iemand anders gemeld' : '→ wordt verstuurd');
-      if (gewonnen === false) return;
-      const url = await haalWebhook();
-      if (!geldigeWebhook(url)) { console.warn('[aandelen] geen webhook in de database (config/webhook)'); return; }
-      const ok = await stuur(url, tekst);
-      console.log('[aandelen] discord verstuurd:', ok);
-      if (!ok) voegToe(KEY_QUEUE, tekst, MAX_QUEUE);
-    }
     async function verstuurWachtrij() {
       if (flushing) return;
       if (Date.now() - GM_getValue(KEY_FLUSH, 0) < 15000) return;   // een ander tabblad is bezig
@@ -1784,7 +1774,6 @@ const duikTellerModule = (() => {
     }
 
     async function tick() {
-     async function tick() {
       if (stopped) return;
       synchroniseer(false).catch(e => console.error('aandelen sync', e));
       verstuurWachtrij().catch(e => console.error('aandelen wachtrij', e));
