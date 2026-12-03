@@ -1,5 +1,8 @@
 # List of all updates, newest at the top
 
+## Version 0.5
+- Added "Snel bv huren"
+
 ## Version 0.4
 - Removed automatic Ghostduik module
 - Added manual Ghostduik module
