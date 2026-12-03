@@ -1296,6 +1296,8 @@ const duikTellerModule = (() => {
     const KEY_SYNC = 'aandelenSync';             // tijdstip van de laatste synchronisatie
     const KEY_UID = 'aandelenUid';               // willekeurig id van deze gebruiker
     const KEY_FLUSH = 'aandelenFlush';           // slot: één tabblad tegelijk verstuurt de wachtrij
+    const KEY_WH = 'aandelenWebhook';            // webhook lokaal bewaard, zodat elke pagina hem niet opnieuw hoeft op te halen
+    const PAGE_T0 = Date.now();
     const MY_ID = Math.random().toString(36).slice(2);
     const LOCK_TTL = 45000;
     const SYNC_MS = 3 * 60000;                   // zo vaak de gedeelde data wordt binnengehaald
@@ -1304,6 +1306,7 @@ const duikTellerModule = (() => {
     const SCAN_PREFIX = 'aandelenScan_';
     const SCAN_TIMEOUT = 20000;                  // max wachttijd per pagina
     const PROFIEL_URL = location.origin + '/clanprofile.php?x=';
+
 
     let loop = null;
     let stopped = true;
@@ -1370,10 +1373,18 @@ const duikTellerModule = (() => {
 
     /* ---------- Webhook uit de database ---------- */
     async function haalWebhook(force) {
-      if (!force && whCache.url && Date.now() - whCache.t < 10 * 60000) return whCache.url;
+      if (!force) {
+        if (whCache.url && Date.now() - whCache.t < 10 * 60000) return whCache.url;
+        const bewaard = GM_getValue(KEY_WH, null);
+        if (bewaard && geldigeWebhook(bewaard.url) && Date.now() - bewaard.t < 60 * 60000) { whCache = bewaard; return bewaard.url; }
+      }
       const w = await fbGet('config/webhook');
-      if (typeof w === 'string' && geldigeWebhook(w)) { whCache = { url: w.trim(), t: Date.now() }; return whCache.url; }
-      return whCache.url || '';   // niet bereikbaar of niet ingesteld: laatste bekende (of leeg)
+      if (typeof w === 'string' && geldigeWebhook(w)) {
+        whCache = { url: w.trim(), t: Date.now() };
+        GM_setValue(KEY_WH, whCache);
+        return whCache.url;
+      }
+      return whCache.url || '';
     }
 
     /* ---------- Draait IN een tabblad dat door de tracker is geopend ---------- */
@@ -1589,18 +1600,23 @@ const duikTellerModule = (() => {
             url,
             headers: { 'Content-Type': 'application/json' },
             data: JSON.stringify({ content: tekst, username: 'Aandelen', allowed_mentions: { parse: [] } }),
-            timeout: 10000,
-            onload: r => res(r.status >= 200 && r.status < 300),
-            onerror: () => res(false),
-            ontimeout: () => res(false)
+            timeout: 7000,
+            onload: r => {
+              const ok = r.status >= 200 && r.status < 300;
+              if (!ok) console.warn('[aandelen] discord antwoord', r.status, String(r.responseText || '').slice(0, 200));
+              res(ok);
+            },
+            onerror: () => { console.warn('[aandelen] discord netwerkfout'); res(false); },
+            ontimeout: () => { console.warn('[aandelen] discord time-out'); res(false); }
           });
-        } catch (e) { res(false); }
+        } catch (e) { console.warn('[aandelen] discord fout', e); res(false); }
       });
     }
 
     async function verstuurWachtrij() {
+      if (Date.now() - PAGE_T0 < 3000) return;   // pas versturen als de pagina even openstaat
       if (flushing) return;
-      if (Date.now() - GM_getValue(KEY_FLUSH, 0) < 15000) return;   // een ander tabblad is bezig
+      if (Date.now() - GM_getValue(KEY_FLUSH, 0) < 8000) return;   // een ander tabblad is bezig
       flushing = true;
       try {
         /* Oude berichten (alleen tekst) omzetten naar het nieuwe formaat */
