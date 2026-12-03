@@ -1802,7 +1802,6 @@ async function haalOp(naam) {
         loop = setInterval(tick, 5000);
         tick();
       },
-      },
       stop() {
         stopped = true;
         if (loop) { clearInterval(loop); loop = null; }
