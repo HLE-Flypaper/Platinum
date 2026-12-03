@@ -1,5 +1,8 @@
 # List of all updates, newest at the top
 
+## Version 0.6
+- Added Familie Aandelen Checker
+- Added Familieleden Checker
 ## Version 0.5
 - Added "Snel bv huren"
 - Added Discord Webhook for JTR
