@@ -2169,7 +2169,7 @@ const duikTellerModule = (() => {
       ];
       if (!tf.fam) regels.push('⚠ Familie onbekend: het tarief kan afwijken.');
       if (diff <= 4000) regels.push('⚠ Dit bedrag kan ook een beveiliging zijn.');
-      if (cash > WAARSCHUW_MIN_CONTANT) regels.push(`⚠ DEZE PERSOON DUIKT NET MET $${punten(cash)} CONTANT`);
+      if (cash > WAARSCHUW_MIN_CONTANT) regels.push(`⚠ MONEYKILL! DEZE PERSOON DUIKT NET MET $${punten(cash)} CONTANT`);
 
       const q = arr(GM_getValue(KEY_QUEUE, []));
       q.push({ id, tekst: regels.join('\n') });
