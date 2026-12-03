@@ -169,7 +169,7 @@
 
     return {
       id: 'spy',
-      name: 'Groene Grenscontrole',
+      name: 'Groene Grenspolitie',
       desc: 'Laatst bespioneerde speler wordt bij het vliegveld in het groen weergegeven',
       default: true,
       start() {
@@ -1364,15 +1364,36 @@ const duikTellerModule = (() => {
      PANEEL
      ===================================================== */
 
+  /* Indeling van het menu: welke modules onder welke knop vallen */
+  const CATS = [
+    { id: 'duiken',   naam: 'Duiken',   mods: ['duikteller', 'ghost'] },
+    { id: 'rippen',   naam: 'Rippen',   mods: ['jtr'] },
+    { id: 'killen',   naam: 'Killen',   mods: ['dets', 'spy'] },
+    { id: 'other',    naam: 'Other',    mods: ['huur'] },
+    { id: 'settings', naam: 'Settings', mods: [], settings: true }
+  ];
+
   tkStyle = GM_addStyle(`
     #tk-knop { position:fixed; bottom:12px; left:12px; z-index:2147483647; width:34px; height:34px; border-radius:50%;
       background:#111; color:#0f0; border:1px solid #0f0; cursor:pointer; font-size:16px; line-height:1; opacity:.6; }
     #tk-knop:hover { opacity:1; }
     #tk-knop.uit { color:#f55; border-color:#f55; }
-    #tk-paneel { position:fixed; bottom:54px; left:12px; z-index:2147483647; min-width:240px; padding:10px;
-      background:#111; color:#eee; border:1px solid #0f0; border-radius:8px; font:13px/1.3 sans-serif; display:none; }
+    #tk-paneel { position:fixed; bottom:54px; left:12px; z-index:2147483647; min-width:260px; max-width:320px; padding:10px;
+      background:#111; color:#eee; border:1px solid #0f0; border-radius:8px; font:13px/1.3 sans-serif; display:none;
+      max-height:calc(100vh - 80px); overflow-y:auto; }
     #tk-paneel.open { display:block; }
     #tk-paneel h4 { margin:0 0 8px; color:#0f0; font-size:13px; }
+    #tk-paneel .tk-kop { display:flex; align-items:center; gap:8px; margin:0 0 8px; }
+    #tk-paneel .tk-kop h4 { margin:0; flex:1; }
+    .tk-terug { display:none; background:none; border:1px solid #0f0; color:#0f0; border-radius:4px; cursor:pointer; font:12px sans-serif; padding:2px 8px; }
+    .tk-pagina { display:none; }
+    .tk-pagina.open { display:block; }
+    .tk-cat { display:flex; justify-content:space-between; align-items:center; width:100%; box-sizing:border-box; padding:9px 10px;
+      margin-bottom:6px; background:#1b1b1b; border:1px solid #333; border-radius:6px; color:#eee; cursor:pointer; font:bold 13px sans-serif; text-align:left; }
+    .tk-cat:hover { border-color:#0f0; }
+    .tk-cat small { color:#999; font:11px sans-serif; }
+    .tk-cat small.aan { color:#0f0; }
+    .tk-leeg { color:#999; font-size:11px; padding:6px 0; }
     .tk-rij { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:6px 0; border-top:1px solid #333; }
     .tk-rij small { display:block; color:#999; font-size:11px; }
     .tk-schakel { flex:none; width:38px; height:20px; border-radius:10px; background:#555; position:relative; cursor:pointer; border:0; padding:0; }
@@ -1381,7 +1402,7 @@ const duikTellerModule = (() => {
     .tk-schakel.aan::after { left:20px; }
     #tk-paneel.uit .tk-rij:not(.tk-master):not(.tk-kill) { opacity:.4; }
     #tk-paneel.uit .tk-rij:not(.tk-master):not(.tk-kill) .tk-schakel { cursor:not-allowed; }
-    .tk-master { margin-top:6px; border-top:1px solid #f55; color:#f88; }
+    .tk-master { color:#f88; }
     .tk-master .tk-schakel.aan { background:#c22; }
     .tk-kill { border-top:1px solid #f55; }
     .tk-kill-knop { flex:none; padding:5px 10px; border-radius:6px; background:#900; color:#fff; border:1px solid #f55;
@@ -1409,9 +1430,10 @@ const duikTellerModule = (() => {
 
   paneel = document.createElement('div');
   paneel.id = 'tk-paneel';
-  paneel.innerHTML = '<h4>Toolkit</h4>';
 
   const schakelaars = {};
+  const badges = {};
+  const menuList = [];  // alle submenu's: { key, sub, setOpen }
 
   /* ---------- UI-status bewaren tijdens verversen van de pagina ---------- */
   const UI_KEY = 'tkUI';
@@ -1420,9 +1442,48 @@ const duikTellerModule = (() => {
   ui.sub = ui.sub || {};
   ui.draft = ui.draft || {};
   const saveUI = () => { try { sessionStorage.setItem(UI_KEY, JSON.stringify(ui)); } catch (e) {} };
-  const menuList = [];  // alle submenu's: { key, sub, setOpen }
 
-  MODULES.forEach(mod => {
+  /* ---------- Kop met terugknop + pagina's ---------- */
+  const kopEl = document.createElement('div');
+  kopEl.className = 'tk-kop';
+  const titelEl = document.createElement('h4');
+  const terugEl = document.createElement('button');
+  terugEl.type = 'button';
+  terugEl.className = 'tk-terug';
+  terugEl.textContent = '◂ Terug';
+  kopEl.append(terugEl, titelEl);
+  paneel.appendChild(kopEl);
+
+  const paginas = {};
+  const maakPagina = id => {
+    const p = document.createElement('div');
+    p.className = 'tk-pagina';
+    paginas[id] = p;
+    paneel.appendChild(p);
+    return p;
+  };
+
+  let huidig = 'main';
+  const setPage = id => {
+    if (!paginas[id]) id = 'main';
+    huidig = id;
+    Object.keys(paginas).forEach(k => paginas[k].classList.toggle('open', k === id));
+    terugEl.style.display = id === 'main' ? 'none' : 'block';
+    const cat = CATS.find(c => c.id === id);
+    titelEl.textContent = cat ? cat.naam : 'Toolkit';
+  };
+  terugEl.addEventListener('click', () => setPage('main'));
+
+  const mainP = maakPagina('main');
+  CATS.forEach(c => maakPagina(c.id));
+
+  /* Modules die in geen enkele categorie staan, komen onder "Other" */
+  const ingedeeld = new Set(CATS.flatMap(c => c.mods));
+  const other = CATS.find(c => c.id === 'other');
+  MODULES.forEach(m => { if (!ingedeeld.has(m.id)) other.mods.push(m.id); });
+
+  /* ---------- Modulerij (schakelaar + eventuele submenu's) ---------- */
+  function maakModuleRij(mod, parent) {
     const rij = document.createElement('div');
     rij.className = 'tk-rij';
     const label = document.createElement('div');
@@ -1439,7 +1500,7 @@ const duikTellerModule = (() => {
     });
     schakelaars[mod.id] = sw;
     rij.append(label, sw);
-    paneel.appendChild(rij);
+    parent.appendChild(rij);
 
     // Optionele submenu's per module (mod.menus, of het oudere buildMenu/onMenuToggle)
     const menus = mod.menus || (typeof mod.buildMenu === 'function'
@@ -1460,9 +1521,137 @@ const duikTellerModule = (() => {
       };
       pijl.addEventListener('click', () => setOpen(!sub.classList.contains('open')));
       menuList.push({ key: mod.id + ':' + i, sub, setOpen });
-      paneel.append(pijl, sub);
+      parent.append(pijl, sub);
     });
+  }
+
+  /* ---------- Hoofdpagina + categoriepagina's vullen ---------- */
+  CATS.forEach(cat => {
+    const knopCat = document.createElement('button');
+    knopCat.type = 'button';
+    knopCat.className = 'tk-cat';
+    const naam = document.createElement('span');
+    naam.textContent = cat.naam;
+    const badge = document.createElement('small');
+    badges[cat.id] = badge;
+    knopCat.append(naam, badge);
+    knopCat.addEventListener('click', () => setPage(cat.id));
+    mainP.appendChild(knopCat);
+
+    const pagina = paginas[cat.id];
+    if (cat.settings) return;   // Settings wordt hieronder apart gevuld
+    cat.mods.forEach(id => {
+      const mod = MODULES.find(m => m.id === id);
+      if (mod) maakModuleRij(mod, pagina);
+    });
+    if (!pagina.children.length) {
+      const leeg = document.createElement('div');
+      leeg.className = 'tk-leeg';
+      leeg.textContent = 'Geen modules in deze categorie.';
+      pagina.appendChild(leeg);
+    }
   });
+
+  /* ---------- Settings: hoofdschakelaar + killswitch ---------- */
+  const settingsP = paginas.settings;
+
+  const masterRij = document.createElement('div');
+  masterRij.className = 'tk-rij tk-master';
+  const masterLabel = document.createElement('div');
+  masterLabel.innerHTML = 'Hele toolkit uitzetten<small>Stopt alle onderdelen tegelijk</small>';
+  const masterSw = document.createElement('button');
+  masterSw.type = 'button';
+  masterSw.className = 'tk-schakel';
+  masterSw.addEventListener('click', () => {
+    allesUit = !allesUit;
+    GM_setValue(OFF_KEY, allesUit);
+    applyAll();
+    refreshUI();
+  });
+  masterRij.append(masterLabel, masterSw);
+  settingsP.appendChild(masterRij);
+
+  const killRij = document.createElement('div');
+  killRij.className = 'tk-rij tk-kill';
+  const killLabel = document.createElement('div');
+  killLabel.innerHTML = 'Killswitch<small>Verwijdert de toolkit van de pagina</small>';
+  const killKnop = document.createElement('button');
+  killKnop.type = 'button';
+  killKnop.className = 'tk-kill-knop';
+  killKnop.textContent = 'Verwijder';
+  killKnop.addEventListener('click', () => {
+    GM_setValue(KILL_KEY, true);
+    kill();
+  });
+  killRij.append(killLabel, killKnop);
+  settingsP.appendChild(killRij);
+
+  refreshUI = () => {
+    if (!paneel) return;
+    MODULES.forEach(m => { if (schakelaars[m.id]) schakelaars[m.id].classList.toggle('aan', !!settings[m.id]); });
+    masterSw.classList.toggle('aan', allesUit);
+    paneel.classList.toggle('uit', allesUit);
+    knop.classList.toggle('uit', allesUit);
+
+    CATS.forEach(cat => {
+      const b = badges[cat.id];
+      if (cat.settings) {
+        b.textContent = allesUit ? 'toolkit uit' : '';
+        b.classList.remove('aan');
+        return;
+      }
+      const aan = cat.mods.filter(id => settings[id]).length;
+      b.textContent = aan + '/' + cat.mods.length + ' aan';
+      b.classList.toggle('aan', aan > 0);
+    });
+  };
+  refreshUI();
+
+  const toggle = () => { if (paneel) paneel.classList.toggle('open'); };
+  knop.addEventListener('click', toggle);
+  menuId = GM_registerMenuCommand('Toolkit menu tonen/verbergen', toggle);
+
+  document.body.append(knop, paneel);
+
+  /* ---------- Herstellen na een (automatische) paginaverversing ---------- */
+  setPage(ui.page || 'main');
+  if (ui.open) paneel.classList.add('open');
+  menuList.forEach(m => {
+    const d = ui.draft[m.key] || {};
+    m.sub.querySelectorAll('.tk-in').forEach(inp => {
+      if (d[inp.dataset.f] && !inp.dataset.nodraft) inp.value = d[inp.dataset.f];
+    });
+    if (ui.sub[m.key]) m.setOpen(true);
+  });
+  if (ui.focus) {
+    const m = menuList.find(x => x.key === ui.focus.mod);
+    const inp = m && m.sub.querySelector(`[data-f="${ui.focus.f}"]`);
+    if (inp) {
+      inp.focus();
+      try { inp.setSelectionRange(ui.focus.s, ui.focus.e); } catch (e) {}
+    }
+  }
+
+  /* Vlak voor het verversen: open/dicht, huidige pagina, ingetypte tekst en cursorpositie vastleggen */
+  const snapshotUI = () => {
+    if (!paneel || killed) return;
+    const a = document.activeElement;
+    ui.open = paneel.classList.contains('open');
+    ui.page = huidig;
+    ui.focus = null;
+    menuList.forEach(m => {
+      ui.sub[m.key] = m.sub.classList.contains('open');
+      ui.draft[m.key] = {};
+      m.sub.querySelectorAll('.tk-in').forEach(inp => {
+        if (!inp.dataset.nodraft) ui.draft[m.key][inp.dataset.f] = inp.value;
+        if (inp === a) ui.focus = { mod: m.key, f: inp.dataset.f, s: inp.selectionStart, e: inp.selectionEnd };
+      });
+    });
+    saveUI();
+  };
+  window.addEventListener('pagehide', snapshotUI);
+  window.addEventListener('beforeunload', snapshotUI);
+})();
 
   /* ---------- Hoofdschakelaar ---------- */
   const masterRij = document.createElement('div');
