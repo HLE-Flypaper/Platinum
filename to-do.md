@@ -2,17 +2,9 @@
 
 Small list of potential features
 
-### Online leden hunt
-The big one. I want this one to work properly and consistently. 
-Current issues mainly involve familie aandelen checks, so I'll
-have to find a way around that
-
 ### Profielhunt
 Much easier, but still the issue of familie aandelen
 not working properly
-
-### Familie Aandelen checker
-Mainly for Online leden hunt and Profielhunt to use
 
 ### BV notifications
 So you don't get ripped with tons of cash money
