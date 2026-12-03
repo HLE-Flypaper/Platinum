@@ -1295,6 +1295,7 @@ const duikTellerModule = (() => {
     const KEY_PLAYERS = 'aandelenSpelers';       // { [speler in kleine letters]: { naam, fam, famNaam, t } }
     const KEY_SYNC = 'aandelenSync';             // tijdstip van de laatste synchronisatie
     const KEY_UID = 'aandelenUid';               // willekeurig id van deze gebruiker
+    const KEY_FLUSH = 'aandelenFlush';           // slot: één tabblad tegelijk verstuurt de wachtrij
     const MY_ID = Math.random().toString(36).slice(2);
     const LOCK_TTL = 45000;
     const SYNC_MS = 3 * 60000;                   // zo vaak de gedeelde data wordt binnengehaald
@@ -1608,18 +1609,40 @@ const duikTellerModule = (() => {
       if (!ok) voegToe(KEY_QUEUE, tekst, MAX_QUEUE);
     }
     async function verstuurWachtrij() {
-      const q = arr(GM_getValue(KEY_QUEUE, []));
-      if (!q.length) return;
-      const url = await haalWebhook();
-      if (!geldigeWebhook(url)) return;
-      const rest = [];
-      for (let i = 0; i < q.length; i++) {
-        if (stopped || !(await stuur(url, q[i]))) { rest.push(...q.slice(i)); break; }
-        await sleep(1000);
+      if (flushing) return;
+      if (Date.now() - GM_getValue(KEY_FLUSH, 0) < 15000) return;   // een ander tabblad is bezig
+      flushing = true;
+      try {
+        for (;;) {
+          if (stopped) return;
+          const q = arr(GM_getValue(KEY_QUEUE, []));
+          if (!q.length) return;
+          const url = await haalWebhook();
+          if (!geldigeWebhook(url)) { console.warn('[aandelen] geen webhook in de database (config/webhook), bericht blijft in de wachtrij'); return; }
+          GM_setValue(KEY_FLUSH, Date.now());
+          const item = q[0];
+          const ok = await stuur(url, item);
+          console.log('[aandelen] discord verstuurd:', ok);
+          if (!ok) return;   // blijft in de wachtrij, volgende poging over 5 s
+          const nu = arr(GM_getValue(KEY_QUEUE, []));
+          const i = nu.indexOf(item);
+          if (i >= 0) nu.splice(i, 1);
+          GM_setValue(KEY_QUEUE, nu);
+          await sleep(700);   // ruim binnen de Discord-limiet
+        }
+      } finally {
+        flushing = false;
+        GM_deleteValue(KEY_FLUSH);
       }
-      GM_setValue(KEY_QUEUE, rest);
     }
 
+    async function meldGedeeld(claimId, tekst) {
+      const gewonnen = await fbClaim(claimId);
+      if (gewonnen === false) { console.log('[aandelen] melding', claimId, '→ al door iemand anders gemeld'); return; }
+      voegToe(KEY_QUEUE, tekst, MAX_QUEUE);   // eerst bewaren, dan versturen
+      console.log('[aandelen] melding', claimId, '→ in wachtrij');
+      verstuurWachtrij().catch(e => console.error('aandelen wachtrij', e));
+    }
     /* ---------- Eén waarneming verwerken (automatisch én handmatig) ---------- */
     async function verwerk(naam, n, bron) {
       const key = naam.toLowerCase();
@@ -1636,8 +1659,10 @@ const duikTellerModule = (() => {
           (!lokaal || typeof lokaal.aandelen !== 'number' || (remote.t || 0) > (lokaal.t || 0))) {
         oud = Object.assign({}, lokaal, remote);
       }
-      const eerste = !oud || typeof oud.aandelen !== 'number';
-      const veranderd = !eerste && n !== oud.aandelen;
+      const eerste = remote !== undefined
+        ? !(remote && typeof remote.aandelen === 'number')          // database bereikbaar: eerste = nog niemand heeft hem
+        : (!oud || typeof oud.aandelen !== 'number');                // niet bereikbaar: lokale data
+      const veranderd = !eerste && !!oud && typeof oud.aandelen === 'number' && n !== oud.aandelen;
       const toonNaam = (oud && oud.naam) || naam;
 
       /* Alles opslaan vóór er iets wordt verstuurd */
@@ -1759,8 +1784,10 @@ const duikTellerModule = (() => {
     }
 
     async function tick() {
+     async function tick() {
       if (stopped) return;
-      synchroniseer(false).catch(e => console.error('aandelen sync', e));   // doet zelf niets als het nog te vroeg is
+      synchroniseer(false).catch(e => console.error('aandelen sync', e));
+      verstuurWachtrij().catch(e => console.error('aandelen wachtrij', e));
       if (running) return;
       const cfg = loadCfg();
       const nu = Date.now();
