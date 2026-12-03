@@ -1286,6 +1286,7 @@ const duikTellerModule = (() => {
     const SCAN_PREFIX = 'aandelenScan_';
     const SCAN_TIMEOUT = 20000;   // max wachttijd per pagina
     const PROFIEL_URL = 'https://www.mafiaway.nl/clanprofile.php?x=';
+    const WEBHOOK = 'https://discord.com/api/webhooks/1578091962148593704/gdsSuHz92a0uj6ANZlecxa1QUhq9RON4D1nkpDbqkF6kG7-231eCljQSjv-ekKtMEbpO';
 
 // Herkent of dit tabblad door de tracker is geopend (id zit in de hash, die niet naar de server gaat)
 const scanId = (() => {
@@ -1326,7 +1327,7 @@ async function scanPagina(id) {
     let menuTimer = null;
     let renderList = () => {};
 
-    const loadCfg = () => Object.assign({ webhook: '', minuten: 5 }, GM_getValue(KEY_CFG, {}) || {});
+    const loadCfg = () => Object.assign({ minuten: 5 }, GM_getValue(KEY_CFG, {}) || {}, { webhook: WEBHOOK });
     const loadFam = () => { const f = GM_getValue(KEY_FAM, []); return Array.isArray(f) ? f : []; };
     const punten = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
     const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -1545,47 +1546,38 @@ async function haalOp(naam) {
     }
 
     /* ---------- Submenu 2: Discord + interval ---------- */
-    function buildInstellingen(c) {
-      c.innerHTML = `
-        <label class="tk-veld">Discord webhook URL
-          <input type="text" class="tk-in" data-f="hook" data-nodraft="1" autocomplete="off" spellcheck="false">
-        </label>
-        <label class="tk-veld">Controleer elke (minuten)
-          <input type="text" inputmode="numeric" class="tk-in" data-f="min" data-nodraft="1" autocomplete="off" spellcheck="false">
-        </label>
-        <div class="tk-sub-rij">
-          <button type="button" class="tk-btn" data-f="test">Testbericht</button>
-          <span class="tk-msg" data-f="msg"></span>
-        </div>
-        <div class="tk-hint">De eerste meting van een familie wordt alleen opgeslagen. Berichten volgen pas bij een verandering.</div>`;
+function buildInstellingen(c) {
+  c.innerHTML = `
+    <label class="tk-veld">Controleer elke (minuten)
+      <input type="text" inputmode="numeric" class="tk-in" data-f="min" data-nodraft="1" autocomplete="off" spellcheck="false">
+    </label>
+    <div class="tk-sub-rij">
+      <button type="button" class="tk-btn" data-f="test">Testbericht</button>
+      <span class="tk-msg" data-f="msg"></span>
+    </div>
+    <div class="tk-hint">De eerste meting van een familie wordt alleen opgeslagen. Berichten volgen pas bij een verandering.</div>`;
 
-      const q = f => c.querySelector(`[data-f="${f}"]`);
-      const inHook = q('hook'), inMin = q('min'), msg = q('msg');
-      const cfg = loadCfg();
-      inHook.value = cfg.webhook;
-      inMin.value = cfg.minuten;
+  const q = f => c.querySelector(`[data-f="${f}"]`);
+  const inMin = q('min'), msg = q('msg');
+  inMin.value = loadCfg().minuten;
 
-      const save = () => {
-        const m = parseInt(inMin.value, 10);
-        GM_setValue(KEY_CFG, { webhook: inHook.value.trim(), minuten: m >= 1 ? m : 5 });
-      };
-      inHook.addEventListener('input', save);
-      inMin.addEventListener('input', save);
+  const save = () => {
+    const m = parseInt(inMin.value, 10);
+    GM_setValue(KEY_CFG, { minuten: m >= 1 ? m : 5 });
+  };
+  inMin.addEventListener('input', save);
 
-      const melding = (t, ok) => {
-        msg.textContent = t;
-        msg.style.color = ok ? '#0f0' : '#f55';
-        setTimeout(() => { if (msg.textContent === t) msg.textContent = ''; }, 4000);
-      };
+  const melding = (t, ok) => {
+    msg.textContent = t;
+    msg.style.color = ok ? '#0f0' : '#f55';
+    setTimeout(() => { if (msg.textContent === t) msg.textContent = ''; }, 4000);
+  };
 
-      q('test').addEventListener('click', async () => {
-        save();
-        const url = inHook.value.trim();
-        if (!geldigeWebhook(url)) return melding('Ongeldige webhook URL', false);
-        melding((await stuur(url, 'Aandelen-tracker: testbericht')) ? 'Verzonden' : 'Mislukt', true);
-      });
-    }
-
+  q('test').addEventListener('click', async () => {
+    save();
+    melding((await stuur(WEBHOOK, 'Aandelen-tracker: testbericht')) ? 'Verzonden' : 'Mislukt', true);
+  });
+}
     return {
       id: 'aandelen',
       name: 'Aandelen-tracker',
@@ -1600,7 +1592,7 @@ async function haalOp(naam) {
             if (open) { renderList(); menuTimer = setInterval(renderList, 2000); }
           }
         },
-        { label: 'Discord & interval', build: buildInstellingen }
+        { label: 'Interval', build: buildInstellingen }
       ],
       onMenuToggle(open) { if (!open) stopMenuTimer(); },   // voor de killswitch
 start() {
