@@ -1272,68 +1272,89 @@ const duikTellerModule = (() => {
     }
   };
 })();
+
   /* ---------- Module 7: Aandelen-tracker ---------- */
   const aandelenModule = (() => {
-    const KEY_DATA = 'aandelenData';       // { [naam in kleine letters]: { naam, aandelen, t, vorig, gewijzigd, fout? } }
-    const KEY_FAM = 'aandelenFamilies';    // ["Memento-mori", ...] = gemonitorde families
-    const KEY_CFG = 'aandelenCfg';         // { webhook, minuten }
-    const KEY_LOCK = 'aandelenLock';       // zorgt dat maar 1 tabblad tegelijk controleert
-    const KEY_LAST = 'aandelenLaatste';    // start van de laatste controleronde
-    const KEY_QUEUE = 'aandelenWachtrij';  // Discord-berichten die niet verstuurd konden worden
+    const KEY_DATA = 'aandelenData';             // { [naam in kleine letters]: laatste stand per familie }
+    const KEY_LOG = 'aandelenLog';               // elke waarneming (automatisch én handmatig)
+    const KEY_CHANGES = 'aandelenWijzigingen';   // alleen veranderingen, bedoeld voor andere modules
+    const KEY_FAM = 'aandelenFamilies';          // gemonitorde families (automatische controle)
+    const KEY_CFG = 'aandelenCfg';               // { minuten }
+    const KEY_LOCK = 'aandelenLock';             // zorgt dat maar 1 tabblad tegelijk controleert
+    const KEY_LAST = 'aandelenLaatste';          // start van de laatste controleronde
+    const KEY_QUEUE = 'aandelenWachtrij';        // Discord-berichten die niet verstuurd konden worden
     const MY_ID = Math.random().toString(36).slice(2);
     const LOCK_TTL = 45000;
-    const DELAY_MIN = 2000, DELAY_MAX = 3000;   // pauze tussen twee families
-    const MAX_QUEUE = 50;
+    const DELAY_MIN = 2000, DELAY_MAX = 3000;    // pauze tussen twee families
+    const MAX_QUEUE = 50, MAX_LOG = 500, MAX_CHANGES = 500;
     const SCAN_PREFIX = 'aandelenScan_';
-    const SCAN_TIMEOUT = 20000;   // max wachttijd per pagina
-    const PROFIEL_URL = 'https://www.mafiaway.nl/clanprofile.php?x=';
-    const WEBHOOK = 'https://discord.com/api/webhooks/1578091962148593704/gdsSuHz92a0uj6ANZlecxa1QUhq9RON4D1nkpDbqkF6kG7-231eCljQSjv-ekKtMEbpO';
-
-// Herkent of dit tabblad door de tracker is geopend (id zit in de hash, die niet naar de server gaat)
-const scanId = (() => {
-  if (!/\/clanprofile\.php$/.test(location.pathname)) return null;
-  const m = location.hash.match(/^#aandelen-scan=(\w+)$/);
-  return m ? m[1] : null;
-})();
-
-// Leest het aantal aandelen uit een document
-function leesAandelen(doc) {
-  for (const row of doc.querySelectorAll('.clan-info-row')) {
-    const label = row.querySelector('.clan-info-label');
-    if (label && label.textContent.trim().startsWith('Aandelen')) {
-      const v = row.querySelector('.clan-info-value');
-      const n = parseInt((v ? v.textContent : '').replace(/[^0-9]/g, ''), 10);
-      if (!isNaN(n)) return n;
-    }
-  }
-  return null;
-}
-
-// Draait IN het geopende tabblad: lees de pagina, sla het resultaat op, sluit af
-async function scanPagina(id) {
-  const eind = Date.now() + 10000;
-  let n = null;
-  while (Date.now() < eind) {   // wacht tot de pagina is opgebouwd
-    n = leesAandelen(document);
-    if (n !== null) break;
-    await sleep(250);
-  }
-  GM_setValue(SCAN_PREFIX + id, n !== null ? { n } : { fout: 'Aandelen niet gevonden' });
-  window.close();   // terugval; de opener sluit het tabblad ook zelf
-}
+    const SCAN_TIMEOUT = 20000;                  // max wachttijd per pagina
+    const PROFIEL_URL = location.origin + '/clanprofile.php?x=';
+    const WEBHOOK = 'PLAK_HIER_JE_WEBHOOK_URL';
 
     let loop = null;
     let stopped = true;
     let running = false;
     let menuTimer = null;
+    let openMenus = 0;
     let renderList = () => {};
+    let renderGezien = () => {};
+    const openTabs = new Set();
 
-    const loadCfg = () => Object.assign({ minuten: 5 }, GM_getValue(KEY_CFG, {}) || {}, { webhook: WEBHOOK });
-    const loadFam = () => { const f = GM_getValue(KEY_FAM, []); return Array.isArray(f) ? f : []; };
-    const punten = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    const arr = v => Array.isArray(v) ? v : [];
     const sleep = ms => new Promise(r => setTimeout(r, ms));
     const pauze = () => sleep(DELAY_MIN + Math.random() * (DELAY_MAX - DELAY_MIN));
+    const punten = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
     const geldigeWebhook = u => /^https:\/\/(?:(?:canary|ptb)\.)?(?:discord|discordapp)\.com\/api\/webhooks\/\d+\/[\w-]+/.test(u || '');
+    const loadCfg = () => Object.assign({ minuten: 5 }, GM_getValue(KEY_CFG, {}) || {}, { webhook: WEBHOOK });
+    const loadFam = () => arr(GM_getValue(KEY_FAM, []));
+    const voegToe = (key, item, max) => { const l = arr(GM_getValue(key, [])); l.push(item); GM_setValue(key, l.slice(-max)); };
+
+    // Herkent of dit tabblad door de tracker is geopend (id zit in de hash, die niet naar de server gaat)
+    const scanId = (() => {
+      if (!/\/clanprofile\.php$/i.test(location.pathname)) return null;
+      const m = location.hash.match(/^#aandelen-scan=(\w+)$/);
+      return m ? m[1] : null;
+    })();
+
+    // Leest het aantal aandelen uit een document
+    function leesAandelen(doc) {
+      for (const row of doc.querySelectorAll('.clan-info-row')) {
+        const label = row.querySelector('.clan-info-label');
+        if (label && label.textContent.trim().startsWith('Aandelen')) {
+          const v = row.querySelector('.clan-info-value');
+          const n = parseInt((v ? v.textContent : '').replace(/[^0-9]/g, ''), 10);
+          if (!isNaN(n)) return n;
+        }
+      }
+      return null;
+    }
+
+    // Wacht tot de pagina is opgebouwd en geeft het aantal aandelen terug (of null)
+    async function wachtOpAandelen(ms) {
+      const eind = Date.now() + ms;
+      while (!stopped && Date.now() < eind) {
+        const n = leesAandelen(document);
+        if (n !== null) return n;
+        await sleep(250);
+      }
+      return null;
+    }
+
+    /* ---------- Draait IN een tabblad dat door de tracker is geopend ---------- */
+    async function scanPagina(id) {
+      const n = await wachtOpAandelen(10000);
+      GM_setValue(SCAN_PREFIX + id, n !== null ? { n } : { fout: 'Aandelen niet gevonden' });
+      window.close();   // terugval; de opener sluit het tabblad ook zelf
+    }
+
+    /* ---------- Draait bij een handmatig bezoek aan een familiepagina ---------- */
+    async function registreerBezoek() {
+      const naam = (new URLSearchParams(location.search).get('x') || '').trim();
+      if (!naam) return;   // zonder ?x=naam weten we niet om welke familie het gaat
+      const n = await wachtOpAandelen(10000);
+      if (n !== null) await verwerk(naam, n, 'handmatig');
+    }
 
     /* ---------- Discord ---------- */
     function stuur(url, tekst) {
@@ -1356,15 +1377,12 @@ async function scanPagina(id) {
     async function meld(cfg, tekst) {
       if (!geldigeWebhook(cfg.webhook)) return;
       if (await stuur(cfg.webhook, tekst)) return;
-      const q = GM_getValue(KEY_QUEUE, []);
-      const arr = Array.isArray(q) ? q : [];
-      arr.push(tekst);
-      GM_setValue(KEY_QUEUE, arr.slice(-MAX_QUEUE));
+      voegToe(KEY_QUEUE, tekst, MAX_QUEUE);
     }
 
     async function verstuurWachtrij(cfg) {
-      const q = GM_getValue(KEY_QUEUE, []);
-      if (!Array.isArray(q) || !q.length || !geldigeWebhook(cfg.webhook)) return;
+      const q = arr(GM_getValue(KEY_QUEUE, []));
+      if (!q.length || !geldigeWebhook(cfg.webhook)) return;
       const rest = [];
       for (let i = 0; i < q.length; i++) {
         if (stopped || !(await stuur(cfg.webhook, q[i]))) { rest.push(...q.slice(i)); break; }
@@ -1373,31 +1391,73 @@ async function scanPagina(id) {
       GM_setValue(KEY_QUEUE, rest);
     }
 
-    /* ---------- Familiepagina uitlezen ---------- */
-async function haalOp(naam) {
-  const id = Math.random().toString(36).slice(2);
-  const key = SCAN_PREFIX + id;
-  const tab = GM_openInTab(
-    `${PROFIEL_URL}${encodeURIComponent(naam)}#aandelen-scan=${id}`,
-    { active: false, insert: true, setParent: true }   // op de achtergrond openen
-  );
-  try {
-    const eind = Date.now() + SCAN_TIMEOUT;
-    while (Date.now() < eind) {
-      if (stopped) throw new Error('Gestopt');
-      const r = GM_getValue(key, null);
-      if (r) {
-        if (r.fout) throw new Error(r.fout);
-        return r.n;
+    /* ---------- Eén waarneming verwerken (automatisch én handmatig) ---------- */
+    async function verwerk(naam, n, bron) {
+      const key = naam.toLowerCase();
+      const nu = Date.now();
+      const data = GM_getValue(KEY_DATA, {}) || {};
+      const oud = data[key];
+      const eerste = !oud || typeof oud.aandelen !== 'number';
+      const veranderd = !eerste && n !== oud.aandelen;
+      const toonNaam = (oud && oud.naam) || naam;
+
+      /* Alles opslaan vóór er iets wordt verstuurd */
+      data[key] = {
+        naam: toonNaam,
+        aandelen: n,
+        t: nu,
+        bron,
+        eerstGezien: (oud && oud.eerstGezien) || nu,
+        vorig: veranderd ? oud.aandelen : (oud && oud.vorig !== undefined ? oud.vorig : null),
+        gewijzigd: veranderd ? nu : ((oud && oud.gewijzigd) || null),
+        bezoeken: ((oud && oud.bezoeken) || 0) + (bron === 'handmatig' ? 1 : 0)
+      };
+      GM_setValue(KEY_DATA, data);
+      voegToe(KEY_LOG, { t: nu, naam: toonNaam, key, aandelen: n, bron, eerste, veranderd }, MAX_LOG);
+
+      const diff = veranderd ? n - oud.aandelen : 0;
+      if (veranderd) {
+        voegToe(KEY_CHANGES, { t: nu, naam: toonNaam, key, van: oud.aandelen, naar: n, verschil: diff, bron }, MAX_CHANGES);
       }
-      await sleep(250);
+
+      /* Discord */
+      const cfg = loadCfg();
+      const via = bron === 'handmatig' ? 'handmatig bezoek' : 'automatische controle';
+      if (eerste) {
+        await meld(cfg, `🆕 **${toonNaam}**: familiepagina voor het eerst gezien (${via}). Aandelen: ${punten(n)}`);
+      } else if (veranderd) {
+        await meld(cfg, `**${toonNaam}** aandelen: ${punten(oud.aandelen)} → ${punten(n)} (${diff > 0 ? '+' : '-'}${punten(Math.abs(diff))}) [${via}]`);
+      }
     }
-    throw new Error('Time-out');
-  } finally {
-    GM_deleteValue(key);
-    try { tab.close(); } catch (e) {}
-  }
-}
+
+    /* ---------- Familiepagina in een nieuw tabblad openen en uitlezen ---------- */
+    const sluit = tab => { try { tab.close(); } catch (e) {} openTabs.delete(tab); };
+
+    async function haalOp(naam) {
+      const id = Math.random().toString(36).slice(2);
+      const key = SCAN_PREFIX + id;
+      const tab = GM_openInTab(
+        `${PROFIEL_URL}${encodeURIComponent(naam)}#aandelen-scan=${id}`,
+        { active: false, insert: true, setParent: true }   // op de achtergrond openen
+      );
+      openTabs.add(tab);
+      try {
+        const eind = Date.now() + SCAN_TIMEOUT;
+        while (Date.now() < eind) {
+          if (stopped) throw new Error('Gestopt');
+          const r = GM_getValue(key, null);
+          if (r) {
+            if (r.fout) throw new Error(r.fout);
+            return r.n;
+          }
+          await sleep(250);
+        }
+        throw new Error('Time-out');
+      } finally {
+        GM_deleteValue(key);
+        sluit(tab);   // controle klaar: tabblad weer dicht
+      }
+    }
 
     /* ---------- Eén tabblad tegelijk ---------- */
     function heeftLock() {
@@ -1413,37 +1473,25 @@ async function haalOp(naam) {
       const cfg = loadCfg();
       const fams = loadFam();
       await verstuurWachtrij(cfg);
+      try {
+        for (let i = 0; i < fams.length; i++) {
+          if (stopped || !heeftLock()) return;
+          const naam = fams[i];
+          let n = null, fout = null;
+          try { n = await haalOp(naam); } catch (e) { fout = e.message || 'Fout'; }
 
-      for (let i = 0; i < fams.length; i++) {
-        if (stopped || !heeftLock()) return;
-        const naam = fams[i];
-        const key = naam.toLowerCase();
-        let n = null, fout = null;
-        try { n = await haalOp(naam); } catch (e) { fout = e.message || 'Fout'; }
-
-        const data = GM_getValue(KEY_DATA, {}) || {};
-        const oud = data[key];
-        const nu = Date.now();
-
-        if (fout) {
-          data[key] = Object.assign({ naam }, oud, { fout });
-          GM_setValue(KEY_DATA, data);
-        } else {
-          const veranderd = !!oud && typeof oud.aandelen === 'number' && n !== oud.aandelen;
-          data[key] = {
-            naam,
-            aandelen: n,
-            t: nu,
-            vorig: veranderd ? oud.aandelen : (oud ? oud.vorig : null),
-            gewijzigd: veranderd ? nu : (oud ? oud.gewijzigd : null) || null
-          };
-          GM_setValue(KEY_DATA, data);
-          if (veranderd) {
-            const diff = n - oud.aandelen;
-            await meld(cfg, `**${naam}** aandelen: ${punten(oud.aandelen)} → ${punten(n)} (${diff > 0 ? '+' : '-'}${punten(Math.abs(diff))})`);
+          if (fout) {
+            const data = GM_getValue(KEY_DATA, {}) || {};
+            const key = naam.toLowerCase();
+            data[key] = Object.assign({ naam }, data[key], { fout });
+            GM_setValue(KEY_DATA, data);
+          } else {
+            await verwerk(naam, n, 'automatisch');
           }
+          if (i < fams.length - 1) await pauze();
         }
-        if (i < fams.length - 1) await pauze();
+      } finally {
+        openTabs.forEach(sluit);   // vangnet: niets blijft open staan
       }
     }
 
@@ -1458,63 +1506,73 @@ async function haalOp(naam) {
       try { await cyclus(); } catch (e) { console.error('aandelen', e); } finally { running = false; }
     }
 
+    /* ---------- Menu ---------- */
     const stopMenuTimer = () => { if (menuTimer) { clearInterval(menuTimer); menuTimer = null; } };
+    const renderAll = () => { renderList(); renderGezien(); };
+    const menuToggle = open => {
+      openMenus = Math.max(0, openMenus + (open ? 1 : -1));
+      stopMenuTimer();
+      if (openMenus > 0) { renderAll(); menuTimer = setInterval(renderAll, 2000); }
+    };
 
-function buildFamilies(c) {
-  c.innerHTML = `
-    <label class="tk-veld">Familienaam (zoals in de URL, bv. Memento-mori)
-      <input type="text" class="tk-in" data-f="naam" autocomplete="off" spellcheck="false">
-    </label>
-    <div class="tk-sub-rij">
-      <button type="button" class="tk-btn" data-f="add">Toevoegen</button>
-      <button type="button" class="tk-btn" data-f="nu">Nu controleren</button>
-      <button type="button" class="tk-btn" data-f="test">Testbericht</button>
-      <span class="tk-msg" data-f="msg"></span>
-    </div>
-    <label class="tk-veld">Controleer elke (minuten)
-      <input type="text" inputmode="numeric" class="tk-in" data-f="min" data-nodraft="1" autocomplete="off" spellcheck="false">
-    </label>
-    <div class="tk-lijst" data-f="lijst"></div>
-    <div class="tk-hint">De eerste meting van een familie wordt alleen opgeslagen. Berichten volgen pas bij een verandering.</div>`;
+    function buildFamilies(c) {
+      c.innerHTML = `
+        <label class="tk-veld">Familienaam (zoals in de URL, bv. Memento-mori)
+          <input type="text" class="tk-in" data-f="naam" autocomplete="off" spellcheck="false">
+        </label>
+        <div class="tk-sub-rij">
+          <button type="button" class="tk-btn" data-f="add">Toevoegen</button>
+          <button type="button" class="tk-btn" data-f="nu">Nu controleren</button>
+          <button type="button" class="tk-btn" data-f="test">Testbericht</button>
+          <span class="tk-msg" data-f="msg"></span>
+        </div>
+        <label class="tk-veld">Controleer elke (minuten)
+          <input type="text" inputmode="numeric" class="tk-in" data-f="min" data-nodraft="1" autocomplete="off" spellcheck="false">
+        </label>
+        <div class="tk-lijst" data-f="lijst"></div>
+        <div class="tk-hint">Elke controle opent de familiepagina in een nieuw tabblad en sluit het weer. Een eerste waarneming meldt "voor het eerst gezien", daarna volgen berichten bij elke verandering.</div>`;
 
-  const q = f => c.querySelector(`[data-f="${f}"]`);
-  const inNaam = q('naam'), inMin = q('min'), msg = q('msg'), lijst = q('lijst');
+      const q = f => c.querySelector(`[data-f="${f}"]`);
+      const inNaam = q('naam'), inMin = q('min'), msg = q('msg'), lijst = q('lijst');
 
-  inMin.value = loadCfg().minuten;
-  inMin.addEventListener('input', () => {
-    const m = parseInt(inMin.value, 10);
-    GM_setValue(KEY_CFG, { minuten: m >= 1 ? m : 5 });
-  });
+      inMin.value = loadCfg().minuten;
+      inMin.addEventListener('input', () => {
+        const m = parseInt(inMin.value, 10);
+        GM_setValue(KEY_CFG, { minuten: m >= 1 ? m : 5 });
+      });
 
-  const melding = (t, ok) => {
-    msg.textContent = t;
-    msg.style.color = ok ? '#0f0' : '#f55';
-    setTimeout(() => { if (msg.textContent === t) msg.textContent = ''; }, 3000);
-  };
+      const melding = (t, ok) => {
+        msg.textContent = t;
+        msg.style.color = ok ? '#0f0' : '#f55';
+        setTimeout(() => { if (msg.textContent === t) msg.textContent = ''; }, 3000);
+      };
 
-  function add() {
-    const naam = inNaam.value.trim();
-    if (!/^[\w-]{1,40}$/.test(naam)) return melding('Ongeldige naam', false);
-    const fams = loadFam();
-    if (fams.some(f => f.toLowerCase() === naam.toLowerCase())) return melding('Staat er al in', false);
-    fams.push(naam);
-    GM_setValue(KEY_FAM, fams);
-    GM_setValue(KEY_LAST, 0);   // meteen controleren
-    inNaam.value = '';
-    melding('Toegevoegd', true);
-    renderList();
-  }
+      function add() {
+        const naam = inNaam.value.trim();
+        if (!/^[\w-]{1,40}$/.test(naam)) return melding('Ongeldige naam', false);
+        const fams = loadFam();
+        if (fams.some(f => f.toLowerCase() === naam.toLowerCase())) return melding('Staat er al in', false);
+        fams.push(naam);
+        GM_setValue(KEY_FAM, fams);
+        GM_setValue(KEY_LAST, 0);   // meteen controleren
+        inNaam.value = '';
+        melding('Toegevoegd', true);
+        renderList();
+      }
 
-  q('add').addEventListener('click', add);
-  inNaam.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
-  q('nu').addEventListener('click', () => {
-    if (!loadFam().length) return melding('Geen families', false);
-    GM_setValue(KEY_LAST, 0);
-    melding('Wordt gecontroleerd...', true);
-  });
-  q('test').addEventListener('click', async () => {
-    melding((await stuur(WEBHOOK, 'Aandelen-tracker: testbericht')) ? 'Verzonden' : 'Mislukt', true);
-  });
+      q('add').addEventListener('click', add);
+      inNaam.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
+      q('nu').addEventListener('click', () => {
+        if (!loadFam().length) return melding('Geen families', false);
+        GM_setValue(KEY_LAST, 0);
+        melding('Wordt gecontroleerd...', true);
+      });
+      q('test').addEventListener('click', async () => {
+        if (!geldigeWebhook(WEBHOOK)) return melding('Webhook ongeldig', false);
+        const ok = await stuur(WEBHOOK, 'Aandelen-tracker: testbericht');
+        melding(ok ? 'Verzonden' : 'Mislukt', ok);
+      });
+
       renderList = () => {
         const fams = loadFam();
         const data = GM_getValue(KEY_DATA, {}) || {};
@@ -1543,12 +1601,10 @@ function buildFamilies(c) {
           del.type = 'button';
           del.className = 'tk-x';
           del.textContent = '×';
-          del.title = 'Niet meer volgen';
+          del.title = 'Niet meer automatisch controleren';
           del.addEventListener('click', () => {
+            /* Alleen uit de automatische controle halen; de opgeslagen metingen blijven bewaard */
             GM_setValue(KEY_FAM, loadFam().filter(x => x.toLowerCase() !== key));
-            const dd = GM_getValue(KEY_DATA, {}) || {};
-            delete dd[key];
-            GM_setValue(KEY_DATA, dd);
             renderList();
           });
           rij.append(tekst, del);
@@ -1558,26 +1614,83 @@ function buildFamilies(c) {
       renderList();
     }
 
+    function buildGezien(c) {
+      c.innerHTML = `
+        <div class="tk-lijst" data-f="lijst"></div>
+        <div class="tk-hint">Alle families die je hebt bezocht of die automatisch zijn gecontroleerd, met de laatste stand.</div>`;
+      const lijst = c.querySelector('[data-f="lijst"]');
+
+      renderGezien = () => {
+        const data = GM_getValue(KEY_DATA, {}) || {};
+        const items = Object.values(data)
+          .filter(d => d && typeof d.aandelen === 'number')
+          .sort((a, b) => (b.t || 0) - (a.t || 0));
+        lijst.innerHTML = '';
+        if (!items.length) {
+          const leeg = document.createElement('div');
+          leeg.className = 'tk-leeg';
+          leeg.textContent = 'Nog niets geregistreerd';
+          lijst.appendChild(leeg);
+          return;
+        }
+        items.forEach(d => {
+          let t = `${d.naam} · ${punten(d.aandelen)}`;
+          if (typeof d.vorig === 'number') t += ` (was ${punten(d.vorig)})`;
+          if (d.bezoeken) t += ` · ${d.bezoeken}× bezocht`;
+          const rij = document.createElement('div');
+          rij.className = 'tk-lrij';
+          const tekst = document.createElement('span');
+          tekst.textContent = t;
+          rij.appendChild(tekst);
+          lijst.appendChild(rij);
+        });
+      };
+      renderGezien();
+    }
+
+    /* ---------- Koppeling voor andere modules ---------- */
+    const api = {
+      /* Alle laatste standen: { 'memento-mori': { naam, aandelen, vorig, gewijzigd, t, bron, bezoeken, ... } } */
+      data: () => GM_getValue(KEY_DATA, {}) || {},
+      /* Laatste bekende aantal aandelen van één familie (of null) */
+      aandelen: naam => {
+        const d = api.data()[String(naam).toLowerCase()];
+        return d && typeof d.aandelen === 'number' ? d.aandelen : null;
+      },
+      /* Alle gemelde veranderingen { t, naam, van, naar, verschil, bron }, eventueel van één familie */
+      wijzigingen: naam => {
+        const l = arr(GM_getValue(KEY_CHANGES, []));
+        return naam ? l.filter(w => w.key === String(naam).toLowerCase()) : l;
+      },
+      /* Elke waarneming, ook zonder verandering */
+      log: () => arr(GM_getValue(KEY_LOG, [])),
+      /* cb(wijziging) wordt aangeroepen bij elke nieuwe verandering, in alle tabbladen. Geeft een stopfunctie terug. */
+      onChange: cb => {
+        const id = GM_addValueChangeListener(KEY_CHANGES, (k, o, nw) => {
+          const l = arr(nw)[arr(nw).length - 1];
+          const v = arr(o)[arr(o).length - 1];
+          if (l && (!v || l.t !== v.t || l.key !== v.key)) { try { cb(l); } catch (e) { console.error('aandelen onChange', e); } }
+        });
+        return () => GM_removeValueChangeListener(id);
+      }
+    };
+
     return {
       id: 'aandelen',
       name: 'Aandelen-tracker',
-      desc: 'Houdt de aandelen van gekozen families bij en meldt wijzigingen op Discord',
+      desc: 'Houdt de aandelen van families bij en meldt eerste keer + wijzigingen op Discord',
       default: false,
+      api,
       menus: [
-        {
-          label: 'Families',
-          build: buildFamilies,
-          onToggle(open) {
-            stopMenuTimer();
-            if (open) { renderList(); menuTimer = setInterval(renderList, 2000); }
-          }
-        }
+        { label: 'Families', build: buildFamilies, onToggle: menuToggle },
+        { label: 'Geregistreerde families', build: buildGezien, onToggle: menuToggle }
       ],
-      onMenuToggle(open) { if (!open) stopMenuTimer(); },
+      onMenuToggle(open) { if (!open) { openMenus = 0; stopMenuTimer(); } },
       start() {
-        if (scanId) { scanPagina(scanId); return; }
-        if (!isTop) return;
         stopped = false;
+        if (scanId) { scanPagina(scanId); return; }   // tabblad door de tracker geopend: alleen uitlezen
+        if (/\/clanprofile\.php$/i.test(location.pathname)) registreerBezoek();   // handmatig bezoek
+        if (!isTop) return;
         loop = setInterval(tick, 5000);
         tick();
       },
@@ -1585,12 +1698,10 @@ function buildFamilies(c) {
         stopped = true;
         if (loop) { clearInterval(loop); loop = null; }
         stopMenuTimer();
+        openTabs.forEach(sluit);
       }
     };
   })();
-
-  const d = GM_getValue('aandelenData', {});
-const aandelen = d['memento-mori'] && d['memento-mori'].aandelen;   // bv. 699647326
 
   const MODULES = [spyModule, jtrModule, detsModule, ghostModule, huurModule, duikTellerModule, aandelenModule];
 
