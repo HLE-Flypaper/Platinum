@@ -9,6 +9,7 @@
 // @grant        GM_getValue
 // @grant        GM_deleteValue
 // @grant        GM_openInTab
+// @grant        GM_info
 // @grant        window.close
 // @grant        GM_xmlhttpRequest
 // @connect      discord.com
@@ -2410,7 +2411,7 @@ const duikTellerModule = (() => {
   let killed = false;
   const running = {};
 
-  let knop = null, paneel = null, tkStyle = null, menuId = null;
+  let knop = null, paneel = null, tkStyle = null, menuId = null, kleurStyleEl = null;
   const listenerIds = [];
   let refreshUI = () => {};
 
@@ -2448,6 +2449,7 @@ function applyAll() {
     if (knop) { knop.remove(); knop = null; }
     if (paneel) { paneel.remove(); paneel = null; }
     if (tkStyle) { tkStyle.remove(); tkStyle = null; }
+    if (kleurStyleEl) { kleurStyleEl.remove(); kleurStyleEl = null; }
 
     if (menuId !== null) {
       try { GM_unregisterMenuCommand(menuId); } catch (e) {}
@@ -2679,6 +2681,70 @@ function applyAll() {
 
   /* ---------- Settings: hoofdschakelaar + killswitch ---------- */
   const settingsP = paginas.settings;
+  /* ---------- Menukleur ---------- */
+  const KLEUR_KEY = 'toolkitKleur';
+  const KLEUREN = [
+    { naam: 'Groen (standaard)', kleur: '#0f0' },
+    { naam: 'Blauw',  kleur: '#4da6ff' },
+    { naam: 'Cyaan',  kleur: '#00e5ff' },
+    { naam: 'Paars',  kleur: '#b366ff' },
+    { naam: 'Roze',   kleur: '#ff66b3' },
+    { naam: 'Rood',   kleur: '#ff4d4d' },
+    { naam: 'Oranje', kleur: '#ff9f1a' },
+    { naam: 'Geel',   kleur: '#ffd400' }
+  ];
+
+  const donker = (hex, f) => {
+    let h = hex.replace('#', '');
+    if (h.length === 3) h = h.split('').map(c => c + c).join('');
+    const n = parseInt(h, 16);
+    return `rgb(${Math.round((n >> 16 & 255) * f)},${Math.round((n >> 8 & 255) * f)},${Math.round((n & 255) * f)})`;
+  };
+
+  function pasKleurToe(kleur) {
+    if (kleurStyleEl) { kleurStyleEl.remove(); kleurStyleEl = null; }
+    if (!kleur || kleur.toLowerCase() === KLEUREN[0].kleur) return;   // standaard: originele opmaak
+    const d = donker(kleur, 0.67);   // donkere variant voor knoppen en schakelaars
+    kleurStyleEl = GM_addStyle(`
+      #tk-knop:not(.uit) { color:${kleur} !important; border-color:${kleur} !important; }
+      #tk-paneel { border-color:${kleur} !important; }
+      #tk-paneel h4 { color:${kleur} !important; }
+      #tk-paneel .tk-terug { color:${kleur} !important; border-color:${kleur} !important; }
+      #tk-paneel .tk-cat:hover { border-color:${kleur} !important; }
+      #tk-paneel .tk-cat small.aan { color:${kleur} !important; }
+      #tk-paneel .tk-pijl { color:${kleur} !important; }
+      #tk-paneel .tk-rij:not(.tk-master) .tk-schakel.aan { background:${d} !important; }
+      #tk-paneel .tk-btn { background:${d} !important; }
+    `);
+  }
+
+  const kleurRij = document.createElement('div');
+  kleurRij.className = 'tk-rij';
+  kleurRij.style.cssText = 'flex-direction:column;align-items:flex-start;';
+  const kleurLabel = document.createElement('div');
+  kleurLabel.innerHTML = 'Menukleur<small>Kies een kleur voor het menu</small>';
+  const kleurKnoppen = document.createElement('div');
+  kleurKnoppen.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;';
+  const kleurBtns = [];
+  KLEUREN.forEach(k => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.title = k.naam;
+    b.style.cssText = `width:24px;height:24px;border-radius:50%;background:${k.kleur};border:2px solid #111;cursor:pointer;padding:0;`;
+    b.addEventListener('click', () => { GM_setValue(KLEUR_KEY, k.kleur); toonKleur(); });
+    kleurBtns.push([b, k]);
+    kleurKnoppen.appendChild(b);
+  });
+  kleurRij.append(kleurLabel, kleurKnoppen);
+  settingsP.appendChild(kleurRij);
+
+  const toonKleur = () => {
+    const nu = GM_getValue(KLEUR_KEY, KLEUREN[0].kleur);
+    pasKleurToe(nu);
+    kleurBtns.forEach(([b, k]) => { b.style.borderColor = k.kleur === nu ? '#fff' : '#111'; });
+  };
+  toonKleur();
+  listenerIds.push(GM_addValueChangeListener(KLEUR_KEY, () => { if (!killed) toonKleur(); }));
 
   const masterRij = document.createElement('div');
   masterRij.className = 'tk-rij tk-master';
@@ -2710,6 +2776,11 @@ function applyAll() {
   });
   killRij.append(killLabel, killKnop);
   settingsP.appendChild(killRij);
+  const verEl = document.createElement('div');
+  verEl.className = 'tk-hint';
+  verEl.style.textAlign = 'center';
+  verEl.textContent = 'Mafiaway - Platinum · versie ' + (typeof GM_info !== 'undefined' && GM_info.script ? GM_info.script.version : '?');
+  settingsP.appendChild(verEl);
 
   refreshUI = () => {
     if (!paneel) return;
