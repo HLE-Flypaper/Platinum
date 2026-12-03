@@ -250,6 +250,7 @@
     const kleur = rest => rest > 180 ? '#ff3b3b' : (rest > 30 ? '#ffd400' : '#00ff3c');
     const pad = n => (n < 10 ? '0' : '') + n;
     const klok = ms => { const d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); };
+    const klokMs = ms => klok(ms) + '.' + String(ms % 1000).padStart(3, '0');
 
     /* HH:MM:SS (of HH:MM) -> dichtstbijzijnde moment met die lokale kloktijd (gisteren/vandaag/morgen) */
     function parseKlok(str) {
@@ -2157,12 +2158,11 @@ const duikTellerModule = (() => {
       GM_setValue(KEY_SEEN, seen);
 
       const diff = prevC - cash;
-      const power = tr.children[3] ? tr.children[3].textContent.trim() : '?';
       const regels = [
         `🕵️ **${naam}** is ${uren} uur ondergedoken (tot ${klok(nu + uren * 3600000)})`,
         `⏱ Gezien om ${klokMs(detT)} (vorige meting ${klokMs(prevT)}, ${detT - prevT} ms ervoor)`,
         `Contant: $${punten(prevC)} → $${punten(cash)} (-$${punten(diff)})`,
-        `Familie: ${tf.fam ? `${tf.fam} (${punten(tf.aand || 0)} aandelen)` : 'geen of onbekend'} · $${punten(tf.perUur)} per uur`,
+        `Familie: ${tf.fam ? `${tf.fam} (${punten(tf.aand || 0)} aandelen)` : 'geen of onbekend'} · $${punten(tf.perUur)} per uur`
       ];
       if (!tf.fam) regels.push('⚠ Familie onbekend: het tarief kan afwijken.');
       if (diff <= 4000) regels.push('⚠ Dit bedrag kan ook een beveiliging zijn.');
