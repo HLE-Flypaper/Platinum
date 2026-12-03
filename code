@@ -1302,7 +1302,7 @@ const duikTellerModule = (() => {
     const PAGE_T0 = Date.now();
     const MY_ID = Math.random().toString(36).slice(2);
     const LOCK_TTL = 45000;
-    const SYNC_MS = 3 * 60000;                   // zo vaak de gedeelde data wordt binnengehaald
+    const SYNC_MS = 10 * 60000;                   // zo vaak de gedeelde data wordt binnengehaald
     const DELAY_MIN = 2000, DELAY_MAX = 3000;    // pauze tussen twee families
     const MAX_QUEUE = 50, MAX_LOG = 500, MAX_CHANGES = 500;
     const SCAN_PREFIX = 'aandelenScan_';
@@ -1332,7 +1332,7 @@ const duikTellerModule = (() => {
     const pauze = () => sleep(DELAY_MIN + Math.random() * (DELAY_MAX - DELAY_MIN));
     const punten = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
     const geldigeWebhook = u => /^https:\/\/(?:(?:canary|ptb)\.)?(?:discord|discordapp)\.com\/api\/webhooks\/\d+\/[\w-]+/.test(String(u || '').trim());
-    const loadCfg = () => Object.assign({ minuten: 5 }, GM_getValue(KEY_CFG, {}) || {});
+    const loadCfg = () => Object.assign({ minuten: 10 }, GM_getValue(KEY_CFG, {}) || {});
     const loadFam = () => arr(GM_getValue(KEY_FAM, []));
     const voegToe = (key, item, max) => { const l = arr(GM_getValue(key, [])); l.push(item); GM_setValue(key, l.slice(-max)); };
     const fbKey = s => String(s).toLowerCase().replace(/[.$#\[\]\/\s]/g, '_');
@@ -1862,7 +1862,7 @@ const duikTellerModule = (() => {
       inMin.value = loadCfg().minuten;
       inMin.addEventListener('input', () => {
         const m = parseInt(inMin.value, 10);
-        GM_setValue(KEY_CFG, { minuten: m >= 1 ? m : 5 });
+        GM_setValue(KEY_CFG, { minuten: m >= 1 ? m : 10 });
       });
 
       const melding = (t, ok) => {
