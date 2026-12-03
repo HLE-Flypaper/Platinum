@@ -178,7 +178,7 @@
       id: 'spy',
       name: 'Groene Grenspolitie',
       desc: 'Laatst bespioneerde speler wordt bij het vliegveld in het groen weergegeven',
-      default: true,
+      default: false,
       start() {
         styleEl = document.createElement('style');
         styleEl.textContent = `
@@ -1247,7 +1247,7 @@ const duikTellerModule = (() => {
     id: 'duikteller',
     name: 'Duik-countdown',
     desc: 'Toont een grote 5-seconden countdown tot je weer kunt onderduiken',
-    default: true,
+    default: false,
     runOn: /\/onderduiken\.php$/i,
     start() {
       styleEl = document.createElement('style');
@@ -1786,7 +1786,7 @@ async function haalOp(naam) {
       id: 'aandelen',
       name: 'Aandelen-tracker',
       desc: 'Houdt de aandelen van families bij en meldt eerste keer + wijzigingen op Discord',
-      default: false,
+      default: true,
       api,
       menus: [
         { label: 'Families', build: buildFamilies, onToggle: menuToggle },
