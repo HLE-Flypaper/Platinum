@@ -13,6 +13,7 @@
 // @grant        GM_xmlhttpRequest
 // @connect      discord.com
 // @connect      discordapp.com
+// @connect      platinum-a74e6-default-rtdb.europe-west1.firebasedatabase.app
 // @grant        GM_addValueChangeListener
 // @grant        GM_removeValueChangeListener
 // @grant        GM_addStyle
@@ -1279,8 +1280,9 @@ const duikTellerModule = (() => {
   };
 })();
 
-  /* ---------- Module 7: Aandelen-tracker ---------- */
+  /* ---------- Module 7: Aandelen-tracker (met gedeelde database) ---------- */
   const aandelenModule = (() => {
+    const FB = 'https://platinum-a74e6-default-rtdb.europe-west1.firebasedatabase.app';
     const KEY_DATA = 'aandelenData';             // { [naam in kleine letters]: laatste stand per familie }
     const KEY_LOG = 'aandelenLog';               // elke waarneming (automatisch én handmatig)
     const KEY_CHANGES = 'aandelenWijzigingen';   // alleen veranderingen, bedoeld voor andere modules
@@ -1289,16 +1291,18 @@ const duikTellerModule = (() => {
     const KEY_LOCK = 'aandelenLock';             // zorgt dat maar 1 tabblad tegelijk controleert
     const KEY_LAST = 'aandelenLaatste';          // start van de laatste controleronde
     const KEY_QUEUE = 'aandelenWachtrij';        // Discord-berichten die niet verstuurd konden worden
-    const KEY_MEMBERS = 'aandelenLeden';     // { [familie in kleine letters]: { naam, leden: [...], t } }
-    const KEY_PLAYERS = 'aandelenSpelers';   // { [speler in kleine letters]: { naam, fam, famNaam, t } }
+    const KEY_MEMBERS = 'aandelenLeden';         // { [familie in kleine letters]: { naam, leden: [...], t } }
+    const KEY_PLAYERS = 'aandelenSpelers';       // { [speler in kleine letters]: { naam, fam, famNaam, t } }
+    const KEY_SYNC = 'aandelenSync';             // tijdstip van de laatste synchronisatie
+    const KEY_UID = 'aandelenUid';               // willekeurig id van deze gebruiker
     const MY_ID = Math.random().toString(36).slice(2);
     const LOCK_TTL = 45000;
+    const SYNC_MS = 3 * 60000;                   // zo vaak de gedeelde data wordt binnengehaald
     const DELAY_MIN = 2000, DELAY_MAX = 3000;    // pauze tussen twee families
     const MAX_QUEUE = 50, MAX_LOG = 500, MAX_CHANGES = 500;
     const SCAN_PREFIX = 'aandelenScan_';
     const SCAN_TIMEOUT = 20000;                  // max wachttijd per pagina
     const PROFIEL_URL = location.origin + '/clanprofile.php?x=';
-    const WEBHOOK = 'https://discord.com/api/webhooks/1578091962148593704/gdsSuHz92a0uj6ANZlecxa1QUhq9RON4D1nkpDbqkF6kG7-231eCljQSjv-ekKtMEbpO';
 
     let loop = null;
     let stopped = true;
@@ -1307,27 +1311,78 @@ const duikTellerModule = (() => {
     let openMenus = 0;
     let renderList = () => {};
     let renderGezien = () => {};
+    let whCache = { url: '', t: 0 };
     const openTabs = new Set();
+
+    const uid = (() => {
+      let u = GM_getValue(KEY_UID, '');
+      if (!u) { u = Math.random().toString(36).slice(2, 10); GM_setValue(KEY_UID, u); }
+      return u;
+    })();
 
     const arr = v => Array.isArray(v) ? v : [];
     const sleep = ms => new Promise(r => setTimeout(r, ms));
     const pauze = () => sleep(DELAY_MIN + Math.random() * (DELAY_MAX - DELAY_MIN));
     const punten = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-    const geldigeWebhook = u => /^https:\/\/(?:(?:canary|ptb)\.)?(?:discord|discordapp)\.com\/api\/webhooks\/\d+\/[\w-]+/.test(u || '');
-    const loadCfg = () => Object.assign({ minuten: 5 }, GM_getValue(KEY_CFG, {}) || {}, { webhook: WEBHOOK });
+    const geldigeWebhook = u => /^https:\/\/(?:(?:canary|ptb)\.)?(?:discord|discordapp)\.com\/api\/webhooks\/\d+\/[\w-]+/.test(String(u || '').trim());
+    const loadCfg = () => Object.assign({ minuten: 5 }, GM_getValue(KEY_CFG, {}) || {});
     const loadFam = () => arr(GM_getValue(KEY_FAM, []));
     const voegToe = (key, item, max) => { const l = arr(GM_getValue(key, [])); l.push(item); GM_setValue(key, l.slice(-max)); };
+    const fbKey = s => String(s).toLowerCase().replace(/[.$#\[\]\/\s]/g, '_');
 
-async function scanTab() {
-  const naam = (new URLSearchParams(location.search).get('x') || '').toLowerCase();
-  console.log('[aandelen] scan-tabblad gestart voor', naam);
-  GM_deleteValue(SCAN_OPEN + naam);   // vlag verbruikt
-  const n = await wachtOpAandelen(10000);
-  const leden = n !== null ? await wachtOpLeden(3000) : [];
-  GM_setValue(SCAN_PREFIX + naam, n !== null ? { n, leden } : { fout: 'Aandelen niet gevonden' });
-  console.log('[aandelen] resultaat opgeslagen voor', naam, n, leden.length + ' leden');
-  /* Tabblad blijft open: de opener sluit het zelf vlak voor de volgende familie */
-}
+    /* ---------- Gedeelde database (Firebase REST) ---------- */
+    function fbReq(method, path, body, headers) {
+      return new Promise(res => {
+        try {
+          GM_xmlhttpRequest({
+            method,
+            url: `${FB}/${path}.json`,
+            headers: Object.assign({ 'Content-Type': 'application/json' }, headers || {}),
+            data: body === undefined ? undefined : JSON.stringify(body),
+            timeout: 10000,
+            onload: r => {
+              let d = null;
+              try { d = JSON.parse(r.responseText); } catch (e) {}
+              res({ ok: r.status >= 200 && r.status < 300, status: r.status, data: d });
+            },
+            onerror: () => res(null),
+            ontimeout: () => res(null)
+          });
+        } catch (e) { res(null); }
+      });
+    }
+    /* undefined = database niet bereikbaar, null = bestaat niet */
+    const fbGet = async p => { const r = await fbReq('GET', p); return r && r.ok ? r.data : undefined; };
+    const fbPut = (p, v) => fbReq('PUT', p, v);
+    const fbPatch = (p, v) => fbReq('PATCH', p, v);
+
+    /* Eén melding per claim: true = wij mogen sturen, false = iemand anders was eerder, null = onbekend */
+    async function fbClaim(id) {
+      const r = await fbReq('PUT', 'claims/' + id, { by: uid, t: Date.now() }, { 'if-match': 'null_etag' });
+      if (!r) return null;
+      if (r.ok) return true;
+      if (r.status === 412 || r.status === 401) return false;
+      console.warn('[aandelen] claim onverwacht antwoord', r.status);
+      return null;
+    }
+
+    /* ---------- Webhook uit de database ---------- */
+    async function haalWebhook(force) {
+      if (!force && whCache.url && Date.now() - whCache.t < 10 * 60000) return whCache.url;
+      const w = await fbGet('config/webhook');
+      if (typeof w === 'string' && geldigeWebhook(w)) { whCache = { url: w.trim(), t: Date.now() }; return whCache.url; }
+      return whCache.url || '';   // niet bereikbaar of niet ingesteld: laatste bekende (of leeg)
+    }
+
+    /* ---------- Draait IN een tabblad dat door de tracker is geopend ---------- */
+    async function scanTab() {
+      const naam = (new URLSearchParams(location.search).get('x') || '').toLowerCase();
+      GM_deleteValue(SCAN_OPEN + naam);   // vlag verbruikt
+      const n = await wachtOpAandelen(10000);
+      const leden = n !== null ? await wachtOpLeden(3000) : [];
+      GM_setValue(SCAN_PREFIX + naam, n !== null ? { n, leden } : { fout: 'Aandelen niet gevonden' });
+      /* Tabblad blijft open: de opener sluit het zelf vlak voor de volgende familie */
+    }
 
     // Leest het aantal aandelen uit een document
     function leesAandelen(doc) {
@@ -1353,55 +1408,142 @@ async function scanTab() {
       return null;
     }
 
-// Leest de spelersnamen uit de ledentabel van een familiepagina
-function leesLeden(doc) {
-  const out = [];
-  doc.querySelectorAll('table.clan-members-table tbody tr').forEach(r => {
-    const a = (r.children[1] && r.children[1].querySelector('a[href*="profile.php"]')) || r.querySelector('a[href*="profile.php"]');
-    if (!a) return;
-    let n = '';
-    try { n = new URL(a.href, location.href).searchParams.get('x') || ''; } catch (e) {}
-    if (!n) n = a.textContent.trim();
-    if (n && !out.some(x => x.toLowerCase() === n.toLowerCase())) out.push(n);
-  });
-  return out;
-}
+    // Leest de spelersnamen uit de ledentabel van een familiepagina
+    function leesLeden(doc) {
+      const out = [];
+      doc.querySelectorAll('table.clan-members-table tbody tr').forEach(r => {
+        const a = (r.children[1] && r.children[1].querySelector('a[href*="profile.php"]')) || r.querySelector('a[href*="profile.php"]');
+        if (!a) return;
+        let n = '';
+        try { n = new URL(a.href, location.href).searchParams.get('x') || ''; } catch (e) {}
+        if (!n) n = a.textContent.trim();
+        if (n && !out.some(x => x.toLowerCase() === n.toLowerCase())) out.push(n);
+      });
+      return out;
+    }
 
-// Wacht even tot de ledentabel is opgebouwd
-async function wachtOpLeden(ms) {
-  const eind = Date.now() + ms;
-  while (!stopped && Date.now() < eind) {
-    const l = leesLeden(document);
-    if (l.length) return l;
-    await sleep(250);
-  }
-  return [];
-}
+    // Wacht even tot de ledentabel is opgebouwd
+    async function wachtOpLeden(ms) {
+      const eind = Date.now() + ms;
+      while (!stopped && Date.now() < eind) {
+        const l = leesLeden(document);
+        if (l.length) return l;
+        await sleep(250);
+      }
+      return [];
+    }
 
-// Slaat de leden van een familie op en houdt de index speler -> familie bij
-function slaLedenOp(famNaam, leden) {
-  if (!leden || !leden.length) return;   // niets gelezen: bestaande gegevens niet wissen
-  const famKey = famNaam.toLowerCase();
-  const nu = Date.now();
-  const fams = GM_getValue(KEY_MEMBERS, {}) || {};
-  const sp = GM_getValue(KEY_PLAYERS, {}) || {};
-  const nieuw = new Set(leden.map(n => n.toLowerCase()));
+    // Slaat de leden van een familie op, houdt de index speler -> familie bij en deelt dat
+    function slaLedenOp(famNaam, leden) {
+      if (!leden || !leden.length) return;   // niets gelezen: bestaande gegevens niet wissen
+      const famKey = famNaam.toLowerCase();
+      const nu = Date.now();
+      const fams = GM_getValue(KEY_MEMBERS, {}) || {};
+      const sp = GM_getValue(KEY_PLAYERS, {}) || {};
+      const nieuw = new Set(leden.map(n => n.toLowerCase()));
+      const weg = [];
 
-  /* Spelers die niet meer in deze familie zitten, uit de index halen */
-  const oud = fams[famKey];
-  if (oud) arr(oud.leden).forEach(n => {
-    const k = n.toLowerCase();
-    if (sp[k] && sp[k].fam === famKey && !nieuw.has(k)) delete sp[k];
-  });
+      /* Spelers die niet meer in deze familie zitten, uit de index halen */
+      const oud = fams[famKey];
+      if (oud) arr(oud.leden).forEach(n => {
+        const k = n.toLowerCase();
+        if (sp[k] && sp[k].fam === famKey && !nieuw.has(k)) { delete sp[k]; weg.push(k); }
+      });
 
-  /* Een speler die in een andere familie stond, wordt hier overschreven (hij is verhuisd) */
-  leden.forEach(n => { sp[n.toLowerCase()] = { naam: n, fam: famKey, famNaam, t: nu }; });
-  fams[famKey] = { naam: famNaam, leden, t: nu };
-  GM_setValue(KEY_MEMBERS, fams);
-  GM_setValue(KEY_PLAYERS, sp);
-}
+      /* Een speler die in een andere familie stond, wordt hier overschreven (hij is verhuisd) */
+      leden.forEach(n => { sp[n.toLowerCase()] = { naam: n, fam: famKey, famNaam, t: nu }; });
+      fams[famKey] = { naam: famNaam, leden, t: nu };
+      GM_setValue(KEY_MEMBERS, fams);
+      GM_setValue(KEY_PLAYERS, sp);
 
-    /* ---------- Draait IN een tabblad dat door de tracker is geopend ---------- */
+      /* Delen */
+      const upd = {};
+      weg.forEach(k => { upd[fbKey(k)] = null; });
+      leden.forEach(n => { upd[fbKey(n)] = { naam: n, fam: famKey, famNaam, t: nu }; });
+      fbPatch('players', upd);
+      fbPut('members/' + fbKey(famKey), { naam: famNaam, leden, t: nu });
+    }
+
+    /* ---------- Gedeelde data binnenhalen en samenvoegen (nieuwste wint) ---------- */
+    async function synchroniseer(force) {
+      const nu = Date.now();
+      if (!force && nu - GM_getValue(KEY_SYNC, 0) < SYNC_MS) return false;
+      GM_setValue(KEY_SYNC, nu);
+      const [f, m, p] = await Promise.all([fbGet('families'), fbGet('members'), fbGet('players')]);
+      if (f === undefined && m === undefined && p === undefined) return false;   // niet bereikbaar
+
+      if (f && typeof f === 'object') {
+        const data = GM_getValue(KEY_DATA, {}) || {};
+        const wijz = [];
+        let ch = false;
+        for (const fk in f) {
+          const r = f[fk];
+          if (!r || typeof r.aandelen !== 'number') continue;
+          const key = String(r.naam || fk).toLowerCase();
+          const l = data[key];
+          if (!l || (r.t || 0) > (l.t || 0)) {
+            if (l && typeof l.aandelen === 'number' && l.aandelen !== r.aandelen) {
+              wijz.push({ t: r.t || nu, naam: r.naam || fk, key, van: l.aandelen, naar: r.aandelen, verschil: r.aandelen - l.aandelen, bron: 'gedeeld' });
+            }
+            data[key] = Object.assign({}, l, r);
+            ch = true;
+          }
+        }
+        if (ch) GM_setValue(KEY_DATA, data);
+        if (wijz.length) GM_setValue(KEY_CHANGES, arr(GM_getValue(KEY_CHANGES, [])).concat(wijz).slice(-MAX_CHANGES));
+      }
+
+      if (m && typeof m === 'object') {
+        const fams = GM_getValue(KEY_MEMBERS, {}) || {};
+        let ch = false;
+        for (const fk in m) {
+          const r = m[fk];
+          if (!r || !Array.isArray(r.leden)) continue;
+          const key = String(r.naam || fk).toLowerCase();
+          const l = fams[key];
+          if (!l || (r.t || 0) > (l.t || 0)) { fams[key] = { naam: r.naam || fk, leden: r.leden.slice(), t: r.t || 0 }; ch = true; }
+        }
+        if (ch) GM_setValue(KEY_MEMBERS, fams);
+      }
+
+      if (p && typeof p === 'object') {
+        const sp = GM_getValue(KEY_PLAYERS, {}) || {};
+        let ch = false;
+        for (const pk in p) {
+          const r = p[pk];
+          if (!r || !r.fam) continue;
+          const key = String(r.naam || pk).toLowerCase();
+          const l = sp[key];
+          if (!l || (r.t || 0) > (l.t || 0)) { sp[key] = { naam: r.naam || pk, fam: r.fam, famNaam: r.famNaam, t: r.t || 0 }; ch = true; }
+        }
+        if (ch) GM_setValue(KEY_PLAYERS, sp);
+      }
+      return true;
+    }
+
+    /* Alles wat lokaal bekend is naar de database sturen (eerst binnenhalen, zodat nieuwere data niet wordt overschreven) */
+    async function uploadAlles() {
+      if (!(await synchroniseer(true))) return false;
+      const data = GM_getValue(KEY_DATA, {}) || {};
+      const fams = GM_getValue(KEY_MEMBERS, {}) || {};
+      const sp = GM_getValue(KEY_PLAYERS, {}) || {};
+      const f = {}, m = {}, p = {};
+      for (const k in data) {
+        const d = data[k];
+        if (!d || typeof d.aandelen !== 'number') continue;
+        const { bezoeken, fout, ...rest } = d;
+        f[fbKey(k)] = Object.assign({ by: uid, naam: k }, rest);
+      }
+      for (const k in fams) { const d = fams[k]; if (d && arr(d.leden).length) m[fbKey(k)] = { naam: d.naam || k, leden: d.leden, t: d.t || Date.now() }; }
+      for (const k in sp) { const d = sp[k]; if (d && d.fam) p[fbKey(k)] = { naam: d.naam || k, fam: d.fam, famNaam: d.famNaam || d.fam, t: d.t || Date.now() }; }
+      const res = await Promise.all([
+        Object.keys(f).length ? fbPatch('families', f) : { ok: true },
+        Object.keys(m).length ? fbPatch('members', m) : { ok: true },
+        Object.keys(p).length ? fbPatch('players', p) : { ok: true }
+      ]);
+      return res.every(r => r && r.ok);
+    }
+
     function toast(tekst, ok) {
       const el = document.createElement('div');
       el.textContent = '📈 ' + tekst;
@@ -1420,21 +1562,21 @@ function slaLedenOp(famNaam, leden) {
     }
 
     /* ---------- Draait bij een handmatig bezoek aan een familiepagina ---------- */
-async function registreerBezoek() {
-  const n = await wachtOpAandelen(10000);
-  if (n === null) return toast('Aandelen niet gevonden op deze pagina', false);
-  const naam = paginaNaam();
-  if (!naam) return toast('Familienaam niet gevonden', false);
-  try {
-    const leden = await wachtOpLeden(3000);
-    slaLedenOp(naam, leden);
-    await verwerk(naam, n, 'handmatig');
-    toast(`Geregistreerd: ${naam} · ${punten(n)} · ${leden.length} leden`, true);
-  } catch (e) {
-    console.error('aandelen', e);
-    toast('Fout bij registreren: ' + (e.message || e), false);
-  }
-}
+    async function registreerBezoek() {
+      const n = await wachtOpAandelen(10000);
+      if (n === null) return toast('Aandelen niet gevonden op deze pagina', false);
+      const naam = paginaNaam();
+      if (!naam) return toast('Familienaam niet gevonden', false);
+      try {
+        const leden = await wachtOpLeden(3000);
+        slaLedenOp(naam, leden);
+        await verwerk(naam, n, 'handmatig');
+        toast(`Geregistreerd: ${naam} · ${punten(n)} · ${leden.length} leden`, true);
+      } catch (e) {
+        console.error('aandelen', e);
+        toast('Fout bij registreren: ' + (e.message || e), false);
+      }
+    }
 
     /* ---------- Discord ---------- */
     function stuur(url, tekst) {
@@ -1454,18 +1596,24 @@ async function registreerBezoek() {
       });
     }
 
-    async function meld(cfg, tekst) {
-      if (!geldigeWebhook(cfg.webhook)) return;
-      if (await stuur(cfg.webhook, tekst)) return;
+    /* Meldt via de gedeelde webhook; per claim gaat er maar één bericht uit, ongeacht hoeveel mensen het script draaien */
+    async function meldGedeeld(claimId, tekst) {
+      const gewonnen = await fbClaim(claimId);
+      if (gewonnen === false) return;   // iemand anders meldt dit al
+      const url = await haalWebhook();
+      if (!geldigeWebhook(url)) { console.warn('[aandelen] geen webhook in de database (config/webhook)'); return; }
+      if (await stuur(url, tekst)) return;
       voegToe(KEY_QUEUE, tekst, MAX_QUEUE);
     }
 
-    async function verstuurWachtrij(cfg) {
+    async function verstuurWachtrij() {
       const q = arr(GM_getValue(KEY_QUEUE, []));
-      if (!q.length || !geldigeWebhook(cfg.webhook)) return;
+      if (!q.length) return;
+      const url = await haalWebhook();
+      if (!geldigeWebhook(url)) return;
       const rest = [];
       for (let i = 0; i < q.length; i++) {
-        if (stopped || !(await stuur(cfg.webhook, q[i]))) { rest.push(...q.slice(i)); break; }
+        if (stopped || !(await stuur(url, q[i]))) { rest.push(...q.slice(i)); break; }
         await sleep(1000);
       }
       GM_setValue(KEY_QUEUE, rest);
@@ -1474,15 +1622,25 @@ async function registreerBezoek() {
     /* ---------- Eén waarneming verwerken (automatisch én handmatig) ---------- */
     async function verwerk(naam, n, bron) {
       const key = naam.toLowerCase();
+      const fk = fbKey(key);
       const nu = Date.now();
+
+      /* Nieuwste gedeelde stand ophalen (undefined = database niet bereikbaar) */
+      const remote = await fbGet('families/' + fk);
+
       const data = GM_getValue(KEY_DATA, {}) || {};
-      const oud = data[key];
+      const lokaal = data[key];
+      let oud = lokaal;
+      if (remote && typeof remote.aandelen === 'number' &&
+          (!lokaal || typeof lokaal.aandelen !== 'number' || (remote.t || 0) > (lokaal.t || 0))) {
+        oud = Object.assign({}, lokaal, remote);
+      }
       const eerste = !oud || typeof oud.aandelen !== 'number';
       const veranderd = !eerste && n !== oud.aandelen;
       const toonNaam = (oud && oud.naam) || naam;
 
       /* Alles opslaan vóór er iets wordt verstuurd */
-      data[key] = {
+      const rec = {
         naam: toonNaam,
         aandelen: n,
         t: nu,
@@ -1490,8 +1648,9 @@ async function registreerBezoek() {
         eerstGezien: (oud && oud.eerstGezien) || nu,
         vorig: veranderd ? oud.aandelen : (oud && oud.vorig !== undefined ? oud.vorig : null),
         gewijzigd: veranderd ? nu : ((oud && oud.gewijzigd) || null),
-        bezoeken: ((oud && oud.bezoeken) || 0) + (bron === 'handmatig' ? 1 : 0)
+        bezoeken: ((lokaal && lokaal.bezoeken) || 0) + (bron === 'handmatig' ? 1 : 0)
       };
+      data[key] = rec;
       GM_setValue(KEY_DATA, data);
       voegToe(KEY_LOG, { t: nu, naam: toonNaam, key, aandelen: n, bron, eerste, veranderd }, MAX_LOG);
 
@@ -1500,52 +1659,58 @@ async function registreerBezoek() {
         voegToe(KEY_CHANGES, { t: nu, naam: toonNaam, key, van: oud.aandelen, naar: n, verschil: diff, bron }, MAX_CHANGES);
       }
 
+      /* Delen (zonder lokale teller) */
+      const { bezoeken, ...gedeeld } = rec;
+      fbPut('families/' + fk, Object.assign({ by: uid }, gedeeld));
+
       /* Discord */
-      const cfg = loadCfg();
       const via = bron === 'handmatig' ? 'handmatig bezoek' : 'automatische controle';
       if (eerste) {
-        meld(cfg, `🆕 **${toonNaam}**: familiepagina voor het eerst gezien (${via}). Aandelen: ${punten(n)}`);
+        meldGedeeld(`n_${fk}`, `🆕 **${toonNaam}**: familiepagina voor het eerst gezien (${via}). Aandelen: ${punten(n)}`)
+          .catch(e => console.error('aandelen', e));
       } else if (veranderd) {
-        meld(cfg, `**${toonNaam}** aandelen: ${punten(oud.aandelen)} → ${punten(n)} (${diff > 0 ? '+' : '-'}${punten(Math.abs(diff))}) [${via}]`);
+        meldGedeeld(`c_${fk}_${oud.t || 0}_${n}`,
+          `**${toonNaam}** aandelen: ${punten(oud.aandelen)} → ${punten(n)} (${diff > 0 ? '+' : '-'}${punten(Math.abs(diff))}) [${via}]`)
+          .catch(e => console.error('aandelen', e));
       }
     }
 
     /* ---------- Familiepagina in een nieuw tabblad openen en uitlezen ---------- */
     const sluit = tab => { try { tab.close(); } catch (e) {} openTabs.delete(tab); };
 
-async function haalOp(naam) {
-  const k = naam.toLowerCase();
-  const key = SCAN_PREFIX + k;
-  GM_deleteValue(key);
-  GM_setValue(SCAN_OPEN + k, Date.now());   // vlag: de pagina herkent zichzelf als scan-tabblad
-  const tab = GM_openInTab(
-    PROFIEL_URL + encodeURIComponent(naam),
-    { active: false, insert: true, setParent: true }   // op de achtergrond openen
-  );
-  openTabs.add(tab);
-  let lid = null;
-  try {
-    const r = await new Promise((res, rej) => {
-      const klaar = (f, v) => {
-        clearTimeout(to);
-        if (lid !== null) { GM_removeValueChangeListener(lid); lid = null; }
-        f(v);
-      };
-      const to = setTimeout(() => klaar(rej, new Error('Time-out')), SCAN_TIMEOUT);
-      lid = GM_addValueChangeListener(key, (n, o, nieuw) => { if (nieuw) klaar(res, nieuw); });
-      const al = GM_getValue(key, null);   // voor het geval het resultaat er al is
-      if (al) klaar(res, al);
-    });
-    if (r.fout) throw new Error(r.fout);
-    return { r, tab };   // tabblad blijft open, cyclus() sluit het later
-  } catch (e) {
-    sluit(tab);          // bij een fout of time-out meteen dicht
-    throw e;
-  } finally {
-    GM_deleteValue(key);
-    GM_deleteValue(SCAN_OPEN + k);
-  }
-}
+    async function haalOp(naam) {
+      const k = naam.toLowerCase();
+      const key = SCAN_PREFIX + k;
+      GM_deleteValue(key);
+      GM_setValue(SCAN_OPEN + k, Date.now());   // vlag: de pagina herkent zichzelf als scan-tabblad
+      const tab = GM_openInTab(
+        PROFIEL_URL + encodeURIComponent(naam),
+        { active: false, insert: true, setParent: true }   // op de achtergrond openen
+      );
+      openTabs.add(tab);
+      let lid = null;
+      try {
+        const r = await new Promise((res, rej) => {
+          const klaar = (f, v) => {
+            clearTimeout(to);
+            if (lid !== null) { GM_removeValueChangeListener(lid); lid = null; }
+            f(v);
+          };
+          const to = setTimeout(() => klaar(rej, new Error('Time-out')), SCAN_TIMEOUT);
+          lid = GM_addValueChangeListener(key, (n, o, nieuw) => { if (nieuw) klaar(res, nieuw); });
+          const al = GM_getValue(key, null);   // voor het geval het resultaat er al is
+          if (al) klaar(res, al);
+        });
+        if (r.fout) throw new Error(r.fout);
+        return { r, tab };   // tabblad blijft open, cyclus() sluit het later
+      } catch (e) {
+        sluit(tab);          // bij een fout of time-out meteen dicht
+        throw e;
+      } finally {
+        GM_deleteValue(key);
+        GM_deleteValue(SCAN_OPEN + k);
+      }
+    }
 
     /* ---------- Eén tabblad tegelijk ---------- */
     function heeftLock() {
@@ -1558,9 +1723,8 @@ async function haalOp(naam) {
 
     /* ---------- Een controleronde ---------- */
     async function cyclus() {
-      const cfg = loadCfg();
       const fams = loadFam();
-      await verstuurWachtrij(cfg);
+      await verstuurWachtrij();
       try {
         for (let i = 0; i < fams.length; i++) {
           if (stopped || !heeftLock()) return;
@@ -1590,8 +1754,11 @@ async function haalOp(naam) {
         openTabs.forEach(sluit);   // vangnet: niets blijft open staan
       }
     }
+
     async function tick() {
-      if (stopped || running) return;
+      if (stopped) return;
+      synchroniseer(false).catch(e => console.error('aandelen sync', e));   // doet zelf niets als het nog te vroeg is
+      if (running) return;
       const cfg = loadCfg();
       const nu = Date.now();
       const wacht = Math.max(1, cfg.minuten) * 60000 - (nu - GM_getValue(KEY_LAST, 0));
@@ -1624,11 +1791,15 @@ async function haalOp(naam) {
           <button type="button" class="tk-btn" data-f="test">Testbericht</button>
           <span class="tk-msg" data-f="msg"></span>
         </div>
-        <label class="tk-veld">Controleer elke (minuten)
+        <div class="tk-sub-rij" style="margin-top:6px">
+          <button type="button" class="tk-btn" data-f="sync">Synchroniseer</button>
+          <button type="button" class="tk-btn" data-f="upload">Alles uploaden</button>
+        </div>
+        <label class="tk-veld" style="margin-top:6px">Controleer elke (minuten)
           <input type="text" inputmode="numeric" class="tk-in" data-f="min" data-nodraft="1" autocomplete="off" spellcheck="false">
         </label>
         <div class="tk-lijst" data-f="lijst"></div>
-        <div class="tk-hint">Elke controle opent de familiepagina in een nieuw tabblad en sluit het weer. Een eerste waarneming meldt "voor het eerst gezien", daarna volgen berichten bij elke verandering.</div>`;
+        <div class="tk-hint">Gegevens worden gedeeld via de gedeelde database. "Voor het eerst gezien" en wijzigingen worden maar één keer gemeld, ook als meerdere mensen het script draaien.</div>`;
 
       const q = f => c.querySelector(`[data-f="${f}"]`);
       const inNaam = q('naam'), inMin = q('min'), msg = q('msg'), lijst = q('lijst');
@@ -1666,9 +1837,22 @@ async function haalOp(naam) {
         melding('Wordt gecontroleerd...', true);
       });
       q('test').addEventListener('click', async () => {
-        if (!geldigeWebhook(WEBHOOK)) return melding('Webhook ongeldig', false);
-        const ok = await stuur(WEBHOOK, 'Aandelen-tracker: testbericht');
+        const url = await haalWebhook(true);
+        if (!geldigeWebhook(url)) return melding('Geen webhook in database', false);
+        const ok = await stuur(url, 'Aandelen-tracker: testbericht');
         melding(ok ? 'Verzonden' : 'Mislukt', ok);
+      });
+      q('sync').addEventListener('click', async () => {
+        melding('Bezig...', true);
+        const ok = await synchroniseer(true);
+        melding(ok ? 'Gesynchroniseerd' : 'Database niet bereikbaar', ok);
+        renderAll();
+      });
+      q('upload').addEventListener('click', async () => {
+        melding('Bezig...', true);
+        const ok = await uploadAlles();
+        melding(ok ? 'Geüpload' : 'Mislukt (zie console)', ok);
+        renderAll();
       });
 
       renderList = () => {
@@ -1715,7 +1899,7 @@ async function haalOp(naam) {
     function buildGezien(c) {
       c.innerHTML = `
         <div class="tk-lijst" data-f="lijst"></div>
-        <div class="tk-hint">Alle families die je hebt bezocht of die automatisch zijn gecontroleerd, met de laatste stand.</div>`;
+        <div class="tk-hint">Alle families die jij of anderen hebben bezocht of die automatisch zijn gecontroleerd, met de laatste stand.</div>`;
       const lijst = c.querySelector('[data-f="lijst"]');
 
       renderGezien = () => {
@@ -1772,6 +1956,8 @@ async function haalOp(naam) {
         const f = (GM_getValue(KEY_MEMBERS, {}) || {})[String(fam).toLowerCase()];
         return f ? f.leden.slice() : [];
       },
+      /* Gedeelde data nu binnenhalen */
+      sync: () => synchroniseer(true),
       /* cb(wijziging) wordt aangeroepen bij elke nieuwe verandering, in alle tabbladen. Geeft een stopfunctie terug. */
       onChange: cb => {
         const id = GM_addValueChangeListener(KEY_CHANGES, (k, o, nw) => {
@@ -1782,11 +1968,12 @@ async function haalOp(naam) {
         return () => GM_removeValueChangeListener(id);
       }
     };
+
     return {
       id: 'aandelen',
       name: 'Aandelen-tracker',
-      desc: 'Houdt de aandelen van families bij en meldt eerste keer + wijzigingen op Discord',
-      default: true,
+      desc: 'Houdt de aandelen van families bij (gedeeld) en meldt eerste keer + wijzigingen op Discord',
+      default: false,
       api,
       menus: [
         { label: 'Families', build: buildFamilies, onToggle: menuToggle },
