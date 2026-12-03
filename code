@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Mafiaway - Platinum
 // @namespace    mafiaway-platinum
-// @version      0.6
+// @version      0.7
 // @description  Eens zien wie er daadwerkelijk de beste is.
 // @match        *://www.mafiaway.nl/*
 // @match        *://mafiaway.nl/*
@@ -2073,7 +2073,7 @@ const duikTellerModule = (() => {
     const LOCK_MS = 15000;
     const MAX_QUEUE = 50;
     const TIJD_CORRECTIE_MS = 150;       // "Gezien om" wordt zoveel ms eerder getoond
-    const WAARSCHUW_MIN_CONTANT = 5000000000;   // waarschuwing bij een onderduik met meer contant dan dit
+    const WAARSCHUW_MIN_CONTANT = 3000000000000;   // waarschuwing bij een onderduik met meer contant dan dit
 
     let scanIv = null, flushIv = null, flushing = false;
 
