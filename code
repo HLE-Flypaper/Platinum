@@ -250,7 +250,6 @@
     const kleur = rest => rest > 180 ? '#ff3b3b' : (rest > 30 ? '#ffd400' : '#00ff3c');
     const pad = n => (n < 10 ? '0' : '') + n;
     const klok = ms => { const d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); };
-    const klokMs = ms => klok(ms) + '.' + String(ms % 1000).padStart(3, '0');
 
     /* HH:MM:SS (of HH:MM) -> dichtstbijzijnde moment met die lokale kloktijd (gisteren/vandaag/morgen) */
     function parseKlok(str) {
@@ -2081,6 +2080,7 @@ const duikTellerModule = (() => {
     const punten = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
     const pad = n => (n < 10 ? '0' : '') + n;
     const klok = ms => { const d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); };
+    const klokMs = ms => klok(ms) + '.' + String(ms % 1000).padStart(3, '0');
     const KEY_LAATSTE = 'ohLaatsteScan';   // tijdstip van de vorige scan, overleeft paginaverversingen
 
     const parseCash = td => {
