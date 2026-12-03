@@ -1195,8 +1195,84 @@
       }
     };
   })();
+/* ---------- Module 6: Duik-countdown (5 seconden voor einde onderduiken) ---------- */
+const duikTellerModule = (() => {
+  const SECONDEN = 5;      // countdown start zoveel seconden voor het einde
+  const NA_MS = 4000;      // "DUIK ONDER!" blijft zoveel ms staan na het einde
+  let el = null, styleEl = null, timer = null, laatste = '';
 
-  const MODULES = [spyModule, jtrModule, detsModule, ghostModule, huurModule];
+  /* Einde van het onderduiken (unix seconden) staat in data-eind van #od-wrap */
+  const eindMs = () => {
+    const w = document.getElementById('od-wrap');
+    const e = w ? Number(w.getAttribute('data-eind')) : 0;
+    return e > 0 ? e * 1000 : 0;
+  };
+
+  function verberg() {
+    if (el) el.style.display = 'none';
+    laatste = '';
+    const b = document.getElementById('od-btn');
+    if (b) b.classList.remove('tk-duik-nu');
+  }
+
+  function tick() {
+    if (!el) return;
+    const eind = eindMs();
+    if (!eind) return verberg();
+
+    const rest = eind - Date.now();
+    if (rest > SECONDEN * 1000 || rest < -NA_MS) return verberg();
+
+    const nu = rest <= 0;
+    const tekst = nu ? 'DUIK ONDER!' : String(Math.ceil(rest / 1000));
+    if (tekst !== laatste) {
+      laatste = tekst;
+      el.textContent = tekst;
+      el.className = nu ? 'tk-duik-teller nu' : 'tk-duik-teller';
+    }
+    el.style.display = 'flex';
+
+    const b = document.getElementById('od-btn');
+    if (b) b.classList.toggle('tk-duik-nu', nu);
+  }
+
+  return {
+    id: 'duikteller',
+    name: 'Duik-countdown',
+    desc: 'Toont een grote 5-seconden countdown tot je weer kunt onderduiken',
+    default: true,
+    runOn: /\/onderduiken\.php$/i,
+    start() {
+      styleEl = document.createElement('style');
+      styleEl.textContent = `
+        .tk-duik-teller { position:fixed; top:18%; left:50%; transform:translateX(-50%); z-index:2147483000;
+          display:none; align-items:center; justify-content:center; min-width:180px; padding:10px 36px;
+          background:rgba(0,0,0,.85); color:#ffd400; border:4px solid #ffd400; border-radius:16px;
+          font:bold 110px/1.1 Verdana,sans-serif; text-align:center; pointer-events:none;
+          box-shadow:0 0 40px rgba(0,0,0,.8); }
+        .tk-duik-teller.nu { color:#0f0; border-color:#0f0; font-size:56px; white-space:nowrap;
+          box-shadow:0 0 40px rgba(0,255,0,.7); }
+        #od-btn.tk-duik-nu { outline:4px solid #0f0 !important; box-shadow:0 0 22px 6px rgba(0,255,0,.8) !important; }
+      `;
+      document.head.appendChild(styleEl);
+
+      el = document.createElement('div');
+      el.className = 'tk-duik-teller';
+      document.body.appendChild(el);
+
+      tick();
+      timer = setInterval(tick, 50);
+    },
+    stop() {
+      if (timer) { clearInterval(timer); timer = null; }
+      verberg();
+      if (el) { el.remove(); el = null; }
+      if (styleEl) { styleEl.remove(); styleEl = null; }
+    }
+  };
+})();
+
+  const MODULES = [spyModule, jtrModule, detsModule, ghostModule, huurModule, duikTellerModule];
 
   /* =====================================================
      STATUS
