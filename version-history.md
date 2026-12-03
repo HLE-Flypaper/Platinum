@@ -2,6 +2,7 @@
 
 ## Version 0.5
 - Added "Snel bv huren"
+- Added Discord Webhook for JTR
 
 ## Version 0.4
 - Removed automatic Ghostduik module
