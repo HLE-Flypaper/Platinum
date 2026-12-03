@@ -1359,11 +1359,11 @@ const duikTellerModule = (() => {
     /* Eén melding per claim: true = wij mogen sturen, false = iemand anders was eerder, null = onbekend */
     async function fbClaim(id) {
       const r = await fbReq('PUT', 'claims/' + id, { by: uid, t: Date.now() }, { 'if-match': 'null_etag' });
-      if (!r) return null;
+      if (!r) { console.warn('[aandelen] claim: database niet bereikbaar'); return null; }
       if (r.ok) return true;
-      if (r.status === 412 || r.status === 401) return false;
-      console.warn('[aandelen] claim onverwacht antwoord', r.status);
-      return null;
+      if (r.status === 412) return false;   // bestaat al: iemand anders meldt dit
+      console.warn('[aandelen] claim geweigerd, status', r.status, r.data);
+      return null;                          // onbekend: dan toch melden
     }
 
     /* ---------- Webhook uit de database ---------- */
@@ -1599,13 +1599,14 @@ const duikTellerModule = (() => {
     /* Meldt via de gedeelde webhook; per claim gaat er maar één bericht uit, ongeacht hoeveel mensen het script draaien */
     async function meldGedeeld(claimId, tekst) {
       const gewonnen = await fbClaim(claimId);
-      if (gewonnen === false) return;   // iemand anders meldt dit al
+      console.log('[aandelen] melding', claimId, gewonnen === false ? '→ al door iemand anders gemeld' : '→ wordt verstuurd');
+      if (gewonnen === false) return;
       const url = await haalWebhook();
       if (!geldigeWebhook(url)) { console.warn('[aandelen] geen webhook in de database (config/webhook)'); return; }
-      if (await stuur(url, tekst)) return;
-      voegToe(KEY_QUEUE, tekst, MAX_QUEUE);
+      const ok = await stuur(url, tekst);
+      console.log('[aandelen] discord verstuurd:', ok);
+      if (!ok) voegToe(KEY_QUEUE, tekst, MAX_QUEUE);
     }
-
     async function verstuurWachtrij() {
       const q = arr(GM_getValue(KEY_QUEUE, []));
       if (!q.length) return;
@@ -1662,6 +1663,8 @@ const duikTellerModule = (() => {
       /* Delen (zonder lokale teller) */
       const { bezoeken, ...gedeeld } = rec;
       fbPut('families/' + fk, Object.assign({ by: uid }, gedeeld));
+
+      console.log(`[aandelen] ${toonNaam}: eerste=${eerste} veranderd=${veranderd}${veranderd ? ` (${oud.aandelen} → ${n})` : ''}`);
 
       /* Discord */
       const via = bron === 'handmatig' ? 'handmatig bezoek' : 'automatische controle';
