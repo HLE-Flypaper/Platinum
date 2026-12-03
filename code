@@ -2072,6 +2072,7 @@ const duikTellerModule = (() => {
     const SCAN_MS = 200;
     const LOCK_MS = 15000;
     const MAX_QUEUE = 50;
+    const TIJD_CORRECTIE_MS = 150;       // "Gezien om" wordt zoveel ms eerder getoond
 
     let scanIv = null, flushIv = null, flushing = false;
 
@@ -2150,6 +2151,7 @@ const duikTellerModule = (() => {
 
     function melden(naam, prevC, cash, uren, tf, prevT, detT) {
       const nu = detT;
+      const gezien = detT - TIJD_CORRECTIE_MS;
       const id = naam.toLowerCase() + '|' + prevC + '>' + cash;
       const seen = GM_getValue(KEY_SEEN, {}) || {};
       if (seen[id]) return;
@@ -2160,7 +2162,7 @@ const duikTellerModule = (() => {
       const diff = prevC - cash;
       const regels = [
         `🕵️ **${naam}** is ${uren} uur ondergedoken (tot ${klok(nu + uren * 3600000)})`,
-        `⏱ Gezien om ${klokMs(detT)} (vorige meting ${klokMs(prevT)}, ${detT - prevT} ms ervoor)`,
+        `⏱ Gezien om ${klokMs(gezien)}`,
         `Contant: $${punten(prevC)} → $${punten(cash)} (-$${punten(diff)})`,
         `Familie: ${tf.fam ? `${tf.fam} (${punten(tf.aand || 0)} aandelen)` : 'geen of onbekend'} · $${punten(tf.perUur)} per uur`
       ];
