@@ -2073,6 +2073,7 @@ const duikTellerModule = (() => {
     const LOCK_MS = 15000;
     const MAX_QUEUE = 50;
     const TIJD_CORRECTIE_MS = 150;       // "Gezien om" wordt zoveel ms eerder getoond
+    const WAARSCHUW_MIN_CONTANT = 5000000000;   // waarschuwing bij een onderduik met meer contant dan dit
 
     let scanIv = null, flushIv = null, flushing = false;
 
@@ -2168,6 +2169,7 @@ const duikTellerModule = (() => {
       ];
       if (!tf.fam) regels.push('⚠ Familie onbekend: het tarief kan afwijken.');
       if (diff <= 4000) regels.push('⚠ Dit bedrag kan ook een beveiliging zijn.');
+      if (cash > WAARSCHUW_MIN_CONTANT) regels.push(`⚠ DEZE PERSOON DUIKT NET MET $${punten(cash)} CONTANT`);
 
       const q = arr(GM_getValue(KEY_QUEUE, []));
       q.push({ id, tekst: regels.join('\n') });
