@@ -15,12 +15,6 @@ So you don't waste unneccessary stuff to get to a higher rank
 ### Settings menu
 Different menu colouring, copyright, version, where to put menu etc. 
 
-### JTR ook achter contant op profiel?
-Weet niet in hoeverre dit nodig is, maar zou leuk kunnen zijn
-
-### Snelle bank knop
-Zodat je niet twee keer op een knop hoeft te drukken als je ineens veel contant hebt
-
 ### Snel duiken
 Weet niet of dit mogelijk is 
 
@@ -47,9 +41,6 @@ Zodat er lekker veel huilende mensen in de pms komen
 
 ### Screenshot prevention
 Zodat mensen niet zien wat er gaande is als er een screenshot gemaakt wordt
-
-### Secondeduik
-Zodat je precies goed duikt
 
 ### Vliegduik
 Zodat je precies goed vliegt en duikt
