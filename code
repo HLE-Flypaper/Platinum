@@ -2405,7 +2405,7 @@ const duikTellerModule = (() => {
       name: 'Online Hunting',
       desc: 'Meldt op Discord wie er onderduikt (daling in contant = uren × tarief van zijn familie)',
       default: false,
-      menus: [{ label: 'Tarief & test', build: buildMenu }],
+      menus: [{ label: 'Handmatig Toevoegen', build: buildMenu }],
       start() {
         if (/\/list\.php$/i.test(location.pathname)) { scan(); scanIv = setInterval(scan, SCAN_MS); }
         if (/\/profile\.php$/i.test(location.pathname)) startProfiel();
