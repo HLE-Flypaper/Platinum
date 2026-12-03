@@ -1402,12 +1402,6 @@ function slaLedenOp(famNaam, leden) {
 }
 
     /* ---------- Draait IN een tabblad dat door de tracker is geopend ---------- */
-  async function scanPagina(id) {
-  const n = await wachtOpAandelen(10000);
-  const leden = n !== null ? await wachtOpLeden(3000) : [];
-  GM_setValue(SCAN_PREFIX + id, n !== null ? { n, leden } : { fout: 'Aandelen niet gevonden' });
-/* Tabblad blijft open: de opener sluit het zelf vlak voor de volgende familie */
-}
     function toast(tekst, ok) {
       const el = document.createElement('div');
       el.textContent = '📈 ' + tekst;
@@ -1798,7 +1792,7 @@ async function haalOp(naam) {
       onMenuToggle(open) { if (!open) { openMenus = 0; stopMenuTimer(); } },
       start() {
         stopped = false;
-        if (isScan) { scanPagina(); return; }   // tabblad door de tracker geopend: alleen uitlezen
+        if (isScan) { scanTab(); return; }   // tabblad door de tracker geopend: alleen uitlezen
         if (/\/clanprofile\.php$/i.test(location.pathname)) registreerBezoek();   // handmatig bezoek
         if (!isTop) return;
         loop = setInterval(tick, 5000);
