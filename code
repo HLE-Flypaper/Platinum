@@ -2059,8 +2059,205 @@ const duikTellerModule = (() => {
       }
     };
   })();
+  /* ---------- Module 8: Online Hunting (meldt wie er onderduikt, op basis van contant geld) ---------- */
+  const onlineHuntModule = (() => {
+    const WEBHOOK = 'https://discord.com/api/webhooks/1578143831222911016/FyM_3rapXhLoMhYe0s-4lkAsVZuXXgE1wRhtqJQktJkSq0UWDEjylIWdQ9wRkZZ-iOi_';
+    const KEY_SNAP = 'ohSnap';           // laatst geziene contant per speler { naam: { c, t } }
+    const KEY_QUEUE = 'ohWachtrij';      // Discord-berichten die nog verstuurd moeten worden
+    const KEY_SEEN = 'ohGezien';         // al gemelde dalingen (tegen dubbele meldingen)
+    const MIN_PER_UUR = 1000;            // geen familie of familie tot 100 aandelen
+    const PER_AANDEEL = 10;              // tarief per uur = aandelen x 10
+    const MAX_UREN = 10;
+    const MAX_GAP = 10000;               // metingen verder uit elkaar dan dit worden niet vergeleken
+    const SCAN_MS = 200;
+    const LOCK_MS = 15000;
+    const MAX_QUEUE = 50;
 
-  const MODULES = [spyModule, jtrModule, detsModule, ghostModule, huurModule, duikTellerModule, aandelenModule];
+    let scanIv = null, flushIv = null, flushing = false;
+
+    const arr = v => Array.isArray(v) ? v : [];
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    const punten = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    const pad = n => (n < 10 ? '0' : '') + n;
+    const klok = ms => { const d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); };
+
+    const parseCash = td => {
+      const c = td.cloneNode(true);
+      c.querySelectorAll('.jtr-timer').forEach(e => e.remove());
+      const s = c.textContent.replace(/[^0-9]/g, '');
+      return s ? Number(s) : null;
+    };
+
+    /* Familie en tarief uit de lokale kopie van de gedeelde database */
+    function tarief(naam) {
+      let fam = null, aand = null;
+      try {
+        fam = aandelenModule.api.familieVan(naam);
+        if (fam) aand = aandelenModule.api.aandelen(fam);
+      } catch (e) {}
+      return { fam, aand, perUur: Math.max(MIN_PER_UUR, (aand || 0) * PER_AANDEEL) };
+    }
+
+    /* ---------- Discord ---------- */
+    function stuur(tekst) {
+      return new Promise(res => {
+        try {
+          GM_xmlhttpRequest({
+            method: 'POST',
+            url: WEBHOOK,
+            headers: { 'Content-Type': 'application/json' },
+            data: JSON.stringify({ content: tekst, username: 'Online Hunting', allowed_mentions: { parse: [] } }),
+            timeout: 7000,
+            onload: r => {
+              const ok = r.status >= 200 && r.status < 300;
+              if (!ok) console.warn('[hunting] discord antwoord', r.status);
+              res(ok);
+            },
+            onerror: () => res(false),
+            ontimeout: () => res(false)
+          });
+        } catch (e) { res(false); }
+      });
+    }
+
+    /* Wachtrij leegmaken: alleen in het hoofdvenster, want dat blijft staan terwijl de ledenlijst ververst */
+    async function flush() {
+      if (flushing) return;
+      flushing = true;
+      try {
+        for (let g = 0; g < 20; g++) {
+          const nu = Date.now();
+          const q = arr(GM_getValue(KEY_QUEUE, []));
+          const it = q.find(x => x && x.tekst && (!x.lock || nu - x.lock > LOCK_MS));
+          if (!it) return;
+          it.lock = nu;
+          GM_setValue(KEY_QUEUE, q);
+          const ok = await stuur(it.tekst);
+          const q2 = arr(GM_getValue(KEY_QUEUE, []));
+          if (ok) {
+            GM_setValue(KEY_QUEUE, q2.filter(x => x.id !== it.id));
+          } else {
+            const x = q2.find(y => y.id === it.id);
+            if (x) { x.lock = Date.now() - LOCK_MS + 5000; GM_setValue(KEY_QUEUE, q2); }   // over 5 s opnieuw
+            return;
+          }
+          await sleep(500);
+        }
+      } finally { flushing = false; }
+    }
+
+    function melden(naam, tr, prevC, cash, uren, tf) {
+      const nu = Date.now();
+      const id = naam.toLowerCase() + '|' + prevC + '>' + cash;
+      const seen = GM_getValue(KEY_SEEN, {}) || {};
+      if (seen[id]) return;
+      seen[id] = nu;
+      for (const k in seen) if (nu - seen[k] > 600000) delete seen[k];
+      GM_setValue(KEY_SEEN, seen);
+
+      const diff = prevC - cash;
+      const power = tr.children[3] ? tr.children[3].textContent.trim() : '?';
+      const regels = [
+        `🕵️ **${naam}** is ${uren} uur ondergedoken (tot ${klok(nu + uren * 3600000)})`,
+        `Contant: $${punten(prevC)} → $${punten(cash)} (-$${punten(diff)})`,
+        `Familie: ${tf.fam ? `${tf.fam} (${punten(tf.aand || 0)} aandelen)` : 'geen of onbekend'} · $${punten(tf.perUur)} per uur`,
+        `Power: ${power}`
+      ];
+      if (!tf.fam) regels.push('⚠ Familie onbekend: het tarief kan afwijken.');
+      if (diff <= 4000) regels.push('⚠ Dit bedrag kan ook een beveiliging zijn.');
+
+      const q = arr(GM_getValue(KEY_QUEUE, []));
+      q.push({ id, tekst: regels.join('\n') });
+      GM_setValue(KEY_QUEUE, q.slice(-MAX_QUEUE));
+      console.log('[hunting] gedetecteerd:', naam, uren, 'uur');
+    }
+
+    /* ---------- Ledenlijst vergelijken met de vorige meting ---------- */
+    function scan() {
+      const kop = document.querySelector('table.list-table thead');
+      if (!kop || !/contant/i.test(kop.textContent)) return;   // alleen de spelerslijst met contant
+      const rows = document.querySelectorAll('table.list-table tbody tr');
+      if (!rows.length) return;
+
+      const snap = GM_getValue(KEY_SNAP, {}) || {};
+      const nu = Date.now();
+      let dirty = false;
+
+      rows.forEach(tr => {
+        if (tr.classList.contains('current-user')) return;   // jezelf overslaan
+        const link = tr.querySelector('a[href*="profile.php?x="]');
+        const cashTd = tr.children[2];
+        if (!link || !cashTd) return;
+        let naam;
+        try { naam = new URL(link.href, location.href).searchParams.get('x'); } catch (e) { return; }
+        if (!naam) return;
+        const cash = parseCash(cashTd);
+        if (cash === null) return;
+
+        const key = naam.toLowerCase();
+        const prev = snap[key];
+        if (prev && nu - prev.t <= MAX_GAP && prev.c > cash) {
+          const diff = prev.c - cash;
+          const tf = tarief(naam);   // alleen opzoeken als het geld echt is gedaald
+          if (diff % tf.perUur === 0) {
+            const uren = diff / tf.perUur;
+            if (uren >= 1 && uren <= MAX_UREN) melden(naam, tr, prev.c, cash, uren, tf);
+          }
+        }
+        if (!prev || prev.c !== cash || nu - prev.t > 2000) { snap[key] = { c: cash, t: nu }; dirty = true; }
+      });
+
+      for (const k in snap) if (nu - snap[k].t > 600000) { delete snap[k]; dirty = true; }
+      if (dirty) GM_setValue(KEY_SNAP, snap);
+    }
+
+    /* ---------- Submenu ---------- */
+    function buildMenu(c) {
+      c.innerHTML = `
+        <label class="tk-veld">Speler (tarief opzoeken)
+          <input type="text" class="tk-in" data-f="naam" data-nodraft="1" autocomplete="off" spellcheck="false">
+        </label>
+        <div class="tk-sub-rij">
+          <button type="button" class="tk-btn" data-f="zoek">Zoek tarief</button>
+          <button type="button" class="tk-btn" data-f="test">Testbericht</button>
+        </div>
+        <div class="tk-msg" data-f="msg" style="margin-top:6px"></div>
+        <div class="tk-hint">Vergelijkt het contant geld op de ledenlijst tussen twee metingen. Een daling gelijk aan uren × tarief (1 tot 10 uur) wordt gemeld. Tarief = max($1.000, aandelen van de familie × 10) per uur.</div>`;
+      const q = f => c.querySelector(`[data-f="${f}"]`);
+      const inNaam = q('naam'), msg = q('msg');
+      const zeg = (t, ok) => { msg.textContent = t; msg.style.color = ok ? '#0f0' : '#f55'; };
+      q('zoek').addEventListener('click', () => {
+        const naam = inNaam.value.trim();
+        if (!naam) return zeg('Vul een spelernaam in', false);
+        const t = tarief(naam);
+        zeg(t.fam
+          ? `${naam}: ${t.fam} (${punten(t.aand || 0)} aandelen) → $${punten(t.perUur)} per uur`
+          : `${naam}: geen of onbekende familie → $${punten(t.perUur)} per uur`, true);
+      });
+      q('test').addEventListener('click', async () => {
+        const ok = await stuur('Online Hunting: testbericht');
+        zeg(ok ? 'Verzonden' : 'Mislukt', ok);
+      });
+    }
+
+    return {
+      id: 'onlinehunt',
+      name: 'Online Hunting',
+      desc: 'Meldt op Discord wie er onderduikt (daling in contant = uren × tarief van zijn familie)',
+      default: false,
+      menus: [{ label: 'Tarief & test', build: buildMenu }],
+      start() {
+        if (/\/list\.php$/i.test(location.pathname)) { scan(); scanIv = setInterval(scan, SCAN_MS); }
+        if (isTop) { flush(); flushIv = setInterval(flush, 1000); }
+      },
+      stop() {
+        if (scanIv) { clearInterval(scanIv); scanIv = null; }
+        if (flushIv) { clearInterval(flushIv); flushIv = null; }
+      }
+    };
+  })();
+
+  const MODULES = [spyModule, jtrModule, detsModule, ghostModule, huurModule, duikTellerModule, aandelenModule, onlineHuntModule];
 
   /* =====================================================
      STATUS
@@ -2155,9 +2352,10 @@ function applyAll() {
   /* Indeling van het menu: welke modules onder welke knop vallen */
   const CATS = [
     { id: 'duiken',   naam: 'Duiken',   mods: ['duikteller', 'ghost'] },
-    { id: 'rippen',   naam: 'Rippen',   mods: ['jtr'] },
-    { id: 'killen',   naam: 'Killen',   mods: ['dets', 'spy'] },
+    { id: 'hunten',   naam: 'Hunten',   mods: ['onlinehunt'] },
+    { id: 'killen',   naam: 'Killen',   mods: ['dets', 'spy'] }
     { id: 'other',    naam: 'Other',    mods: ['huur'] },
+    { id: 'rippen',   naam: 'Rippen',   mods: ['jtr'] },
     { id: 'settings', naam: 'Settings', mods: [], settings: true }
   ];
 
