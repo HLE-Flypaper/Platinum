@@ -249,7 +249,8 @@
 
     const kleur = rest => rest > 180 ? '#ff3b3b' : (rest > 30 ? '#ffd400' : '#00ff3c');
     const pad = n => (n < 10 ? '0' : '') + n;
-    const klok = ms => { const d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); };
+    const klokMs = ms => klok(ms) + '.' + String(ms % 1000).padStart(3, '0');
+    const KEY_LAATSTE = 'ohLaatsteScan';   // tijdstip van de vorige scan, overleeft paginaverversingen
 
     /* HH:MM:SS (of HH:MM) -> dichtstbijzijnde moment met die lokale kloktijd (gisteren/vandaag/morgen) */
     function parseKlok(str) {
@@ -2146,8 +2147,8 @@ const duikTellerModule = (() => {
       } finally { flushing = false; }
     }
 
-    function melden(naam, tr, prevC, cash, uren, tf) {
-      const nu = Date.now();
+    function melden(naam, tr, prevC, cash, uren, tf, prevT, detT) {
+      const nu = detT;
       const id = naam.toLowerCase() + '|' + prevC + '>' + cash;
       const seen = GM_getValue(KEY_SEEN, {}) || {};
       if (seen[id]) return;
@@ -2159,9 +2160,9 @@ const duikTellerModule = (() => {
       const power = tr.children[3] ? tr.children[3].textContent.trim() : '?';
       const regels = [
         `🕵️ **${naam}** is ${uren} uur ondergedoken (tot ${klok(nu + uren * 3600000)})`,
+        `⏱ Gezien om ${klokMs(detT)} (vorige meting ${klokMs(prevT)}, ${detT - prevT} ms ervoor)`,
         `Contant: $${punten(prevC)} → $${punten(cash)} (-$${punten(diff)})`,
         `Familie: ${tf.fam ? `${tf.fam} (${punten(tf.aand || 0)} aandelen)` : 'geen of onbekend'} · $${punten(tf.perUur)} per uur`,
-        `Power: ${power}`
       ];
       if (!tf.fam) regels.push('⚠ Familie onbekend: het tarief kan afwijken.');
       if (diff <= 4000) regels.push('⚠ Dit bedrag kan ook een beveiliging zijn.');
@@ -2181,6 +2182,7 @@ const duikTellerModule = (() => {
 
       const snap = GM_getValue(KEY_SNAP, {}) || {};
       const nu = Date.now();
+      const vorigeScan = GM_getValue(KEY_LAATSTE, 0);
       let dirty = false;
 
       rows.forEach(tr => {
@@ -2201,14 +2203,15 @@ const duikTellerModule = (() => {
           const tf = tarief(naam);   // alleen opzoeken als het geld echt is gedaald
           if (diff % tf.perUur === 0) {
             const uren = diff / tf.perUur;
-            if (uren >= 1 && uren <= MAX_UREN) melden(naam, tr, prev.c, cash, uren, tf);
+            if (uren >= 1 && uren <= MAX_UREN) melden(naam, tr, prev.c, cash, uren, tf, Math.max(prev.t, vorigeScan), nu);
           }
         }
         if (!prev || prev.c !== cash || nu - prev.t > 2000) { snap[key] = { c: cash, t: nu }; dirty = true; }
       });
 
-      for (const k in snap) if (nu - snap[k].t > 600000) { delete snap[k]; dirty = true; }
-      if (dirty) GM_setValue(KEY_SNAP, snap);
+       for (const k in snap) if (nu - snap[k].t > 600000) { delete snap[k]; dirty = true; }
+       GM_setValue(KEY_LAATSTE, nu);
+       if (dirty) GM_setValue(KEY_SNAP, snap);
     }
 
     /* ---------- Submenu ---------- */
