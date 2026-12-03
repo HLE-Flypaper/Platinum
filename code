@@ -1396,7 +1396,7 @@ function slaLedenOp(famNaam, leden) {
   const n = await wachtOpAandelen(10000);
   const leden = n !== null ? await wachtOpLeden(3000) : [];
   GM_setValue(SCAN_PREFIX + id, n !== null ? { n, leden } : { fout: 'Aandelen niet gevonden' });
-  window.close();
+/* Tabblad blijft open: de opener sluit het zelf vlak voor de volgende familie */
 }
     function toast(tekst, ok) {
       const el = document.createElement('div');
@@ -1509,31 +1509,33 @@ async function registreerBezoek() {
     /* ---------- Familiepagina in een nieuw tabblad openen en uitlezen ---------- */
     const sluit = tab => { try { tab.close(); } catch (e) {} openTabs.delete(tab); };
 
-    async function haalOp(naam) {
-      const id = Math.random().toString(36).slice(2);
-      const key = SCAN_PREFIX + id;
-      const tab = GM_openInTab(
-        `${PROFIEL_URL}${encodeURIComponent(naam)}#aandelen-scan=${id}`,
-        { active: false, insert: true, setParent: true }   // op de achtergrond openen
-      );
-      openTabs.add(tab);
-      try {
-        const eind = Date.now() + SCAN_TIMEOUT;
-        while (Date.now() < eind) {
-          if (stopped) throw new Error('Gestopt');
-          const r = GM_getValue(key, null);
-          if (r) {
-            if (r.fout) throw new Error(r.fout);
-            return r;
-          }
-          await sleep(250);
-        }
-        throw new Error('Time-out');
-      } finally {
-        GM_deleteValue(key);
-        sluit(tab);   // controle klaar: tabblad weer dicht
+async function haalOp(naam) {
+  const id = Math.random().toString(36).slice(2);
+  const key = SCAN_PREFIX + id;
+  const tab = GM_openInTab(
+    `${PROFIEL_URL}${encodeURIComponent(naam)}#aandelen-scan=${id}`,
+    { active: false, insert: true, setParent: true }   // op de achtergrond openen
+  );
+  openTabs.add(tab);
+  try {
+    const eind = Date.now() + SCAN_TIMEOUT;
+    while (Date.now() < eind) {
+      if (stopped) throw new Error('Gestopt');
+      const r = GM_getValue(key, null);
+      if (r) {
+        if (r.fout) throw new Error(r.fout);
+        return { r, tab };   // tabblad blijft open, cyclus() sluit het later
       }
+      await sleep(250);
     }
+    throw new Error('Time-out');
+  } catch (e) {
+    sluit(tab);   // bij een fout of time-out meteen dicht
+    throw e;
+  } finally {
+    GM_deleteValue(key);
+  }
+}
 
     /* ---------- Eén tabblad tegelijk ---------- */
     function heeftLock() {
@@ -1553,25 +1555,23 @@ async function registreerBezoek() {
         for (let i = 0; i < fams.length; i++) {
           if (stopped || !heeftLock()) return;
 const naam = fams[i];
-let res = null, fout = null;
-try { res = await haalOp(naam); } catch (e) { fout = e.message || 'Fout'; }
+let res = null, tab = null, fout = null;
+try { const x = await haalOp(naam); res = x.r; tab = x.tab; } catch (e) { fout = e.message || 'Fout'; }
 
-if (fout) {
-  const data = GM_getValue(KEY_DATA, {}) || {};
-  const key = naam.toLowerCase();
-  data[key] = Object.assign({ naam }, data[key], { fout });
-  GM_setValue(KEY_DATA, data);
-} else {
-  slaLedenOp(naam, res.leden);
-  await verwerk(naam, res.n, 'automatisch');
+try {
+  if (fout) {
+    const data = GM_getValue(KEY_DATA, {}) || {};
+    const key = naam.toLowerCase();
+    data[key] = Object.assign({ naam }, data[key], { fout });
+    GM_setValue(KEY_DATA, data);
+  } else {
+    slaLedenOp(naam, res.leden);
+    await verwerk(naam, res.n, 'automatisch');
+  }
+  if (i < fams.length - 1) await pauze();
+} finally {
+  if (tab) sluit(tab);   // vlak voor de volgende familie (of aan het einde van de ronde)
 }
-if (i < fams.length - 1) await pauze();
-        }
-      } finally {
-        openTabs.forEach(sluit);   // vangnet: niets blijft open staan
-      }
-    }
-
     async function tick() {
       if (stopped || running) return;
       const cfg = loadCfg();
