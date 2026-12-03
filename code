@@ -1594,10 +1594,13 @@ async function haalOp(naam) {
       if (stopped || running) return;
       const cfg = loadCfg();
       const nu = Date.now();
-      if (nu - GM_getValue(KEY_LAST, 0) < Math.max(1, cfg.minuten) * 60000) return;
-      if (!loadFam().length || !heeftLock()) return;
+      const wacht = Math.max(1, cfg.minuten) * 60000 - (nu - GM_getValue(KEY_LAST, 0));
+      if (wacht > 0) return;
+      if (!loadFam().length) return console.log('[aandelen] geen families om te controleren');
+      if (!heeftLock()) return console.log('[aandelen] ander tabblad voert de controle uit');
       running = true;
       GM_setValue(KEY_LAST, nu);
+      console.log('[aandelen] controleronde gestart');
       try { await cyclus(); } catch (e) { console.error('aandelen', e); } finally { running = false; }
     }
 
@@ -1795,8 +1798,10 @@ async function haalOp(naam) {
         if (isScan) { scanTab(); return; }   // tabblad door de tracker geopend: alleen uitlezen
         if (/\/clanprofile\.php$/i.test(location.pathname)) registreerBezoek();   // handmatig bezoek
         if (!isTop) return;
+        console.log('[aandelen] module gestart, controle elke 5 s');
         loop = setInterval(tick, 5000);
         tick();
+      },
       },
       stop() {
         stopped = true;
