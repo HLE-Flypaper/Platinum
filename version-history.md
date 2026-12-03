@@ -1,5 +1,8 @@
 # List of all updates, newest at the top
 
+## Version 0.7
+- Added Online Hunt
+
 ## Version 0.6
 - Added Familie Aandelen Checker
 - Added Familieleden Checker
