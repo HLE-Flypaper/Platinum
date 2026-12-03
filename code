@@ -1950,9 +1950,10 @@ const duikTellerModule = (() => {
 
       renderGezien = () => {
         const data = GM_getValue(KEY_DATA, {}) || {};
-        const items = Object.values(data)
+        const alle = Object.values(data)
           .filter(d => d && typeof d.aandelen === 'number')
           .sort((a, b) => (b.t || 0) - (a.t || 0));
+        const items = alle.slice(0, 5);
         lijst.innerHTML = '';
         if (!items.length) {
           const leeg = document.createElement('div');
@@ -1972,9 +1973,13 @@ const duikTellerModule = (() => {
           rij.appendChild(tekst);
           lijst.appendChild(rij);
         });
+        if (alle.length > items.length) {
+          const meer = document.createElement('div');
+          meer.className = 'tk-leeg';
+          meer.textContent = `+ ${alle.length - items.length} andere families opgeslagen`;
+          lijst.appendChild(meer);
+        }
       };
-      renderGezien();
-    }
 
     /* ---------- Koppeling voor andere modules ---------- */
     const api = {
