@@ -38,7 +38,13 @@
   const OFF_KEY = 'toolkitUit';
   const KILL_KEY = 'toolkitKilled';
   const isTop = window.top === window.self;
-  const isScan = /\/clanprofile\.php$/.test(location.pathname) && /^#aandelen-scan=\w+$/.test(location.hash);
+  const SCAN_OPEN = 'aandelenOpen_';   // vlag: "deze familiepagina is door de tracker geopend"
+  const isScan = (() => {
+    if (!/\/clanprofile\.php$/i.test(location.pathname)) return false;
+    const x = (new URLSearchParams(location.search).get('x') || '').toLowerCase();
+    const t = x ? GM_getValue(SCAN_OPEN + x, 0) : 0;
+    return !!t && Date.now() - t < 60000;
+  })();
 
   /* =====================================================
      KILLSWITCH-CHECK: als gedood, doe verder niets
@@ -1312,12 +1318,14 @@ const duikTellerModule = (() => {
     const loadFam = () => arr(GM_getValue(KEY_FAM, []));
     const voegToe = (key, item, max) => { const l = arr(GM_getValue(key, [])); l.push(item); GM_setValue(key, l.slice(-max)); };
 
-    // Herkent of dit tabblad door de tracker is geopend (id zit in de hash, die niet naar de server gaat)
-    const scanId = (() => {
-      if (!/\/clanprofile\.php$/i.test(location.pathname)) return null;
-      const m = location.hash.match(/^#aandelen-scan=(\w+)$/);
-      return m ? m[1] : null;
-    })();
+async function scanPagina() {
+  const naam = (new URLSearchParams(location.search).get('x') || '').toLowerCase();
+  GM_deleteValue(SCAN_OPEN + naam);   // vlag verbruikt
+  const n = await wachtOpAandelen(10000);
+  const leden = n !== null ? await wachtOpLeden(3000) : [];
+  GM_setValue(SCAN_PREFIX + naam, n !== null ? { n, leden } : { fout: 'Aandelen niet gevonden' });
+  /* Tabblad blijft open: de opener sluit het zelf vlak voor de volgende familie */
+}
 
     // Leest het aantal aandelen uit een document
     function leesAandelen(doc) {
@@ -1500,9 +1508,9 @@ async function registreerBezoek() {
       const cfg = loadCfg();
       const via = bron === 'handmatig' ? 'handmatig bezoek' : 'automatische controle';
       if (eerste) {
-        await meld(cfg, `🆕 **${toonNaam}**: familiepagina voor het eerst gezien (${via}). Aandelen: ${punten(n)}`);
+        meld(cfg, `🆕 **${toonNaam}**: familiepagina voor het eerst gezien (${via}). Aandelen: ${punten(n)}`);
       } else if (veranderd) {
-        await meld(cfg, `**${toonNaam}** aandelen: ${punten(oud.aandelen)} → ${punten(n)} (${diff > 0 ? '+' : '-'}${punten(Math.abs(diff))}) [${via}]`);
+        meld(cfg, `**${toonNaam}** aandelen: ${punten(oud.aandelen)} → ${punten(n)} (${diff > 0 ? '+' : '-'}${punten(Math.abs(diff))}) [${via}]`);
       }
     }
 
@@ -1510,30 +1518,36 @@ async function registreerBezoek() {
     const sluit = tab => { try { tab.close(); } catch (e) {} openTabs.delete(tab); };
 
 async function haalOp(naam) {
-  const id = Math.random().toString(36).slice(2);
-  const key = SCAN_PREFIX + id;
+  const k = naam.toLowerCase();
+  const key = SCAN_PREFIX + k;
+  GM_deleteValue(key);
+  GM_setValue(SCAN_OPEN + k, Date.now());   // vlag: de pagina herkent zichzelf als scan-tabblad
   const tab = GM_openInTab(
-    `${PROFIEL_URL}${encodeURIComponent(naam)}#aandelen-scan=${id}`,
+    PROFIEL_URL + encodeURIComponent(naam),
     { active: false, insert: true, setParent: true }   // op de achtergrond openen
   );
   openTabs.add(tab);
+  let lid = null;
   try {
-    const eind = Date.now() + SCAN_TIMEOUT;
-    while (Date.now() < eind) {
-      if (stopped) throw new Error('Gestopt');
-      const r = GM_getValue(key, null);
-      if (r) {
-        if (r.fout) throw new Error(r.fout);
-        return { r, tab };   // tabblad blijft open, cyclus() sluit het later
-      }
-      await sleep(250);
-    }
-    throw new Error('Time-out');
+    const r = await new Promise((res, rej) => {
+      const klaar = (f, v) => {
+        clearTimeout(to);
+        if (lid !== null) { GM_removeValueChangeListener(lid); lid = null; }
+        f(v);
+      };
+      const to = setTimeout(() => klaar(rej, new Error('Time-out')), SCAN_TIMEOUT);
+      lid = GM_addValueChangeListener(key, (n, o, nieuw) => { if (nieuw) klaar(res, nieuw); });
+      const al = GM_getValue(key, null);   // voor het geval het resultaat er al is
+      if (al) klaar(res, al);
+    });
+    if (r.fout) throw new Error(r.fout);
+    return { r, tab };   // tabblad blijft open, cyclus() sluit het later
   } catch (e) {
-    sluit(tab);   // bij een fout of time-out meteen dicht
+    sluit(tab);          // bij een fout of time-out meteen dicht
     throw e;
   } finally {
     GM_deleteValue(key);
+    GM_deleteValue(SCAN_OPEN + k);
   }
 }
 
@@ -1548,15 +1562,11 @@ async function haalOp(naam) {
 
     /* ---------- Een controleronde ---------- */
     async function cyclus() {
-      const cfg = loadCfg();
-      const fams = loadFam();
-      await verstuurWachtrij(cfg);
-      try {
-        for (let i = 0; i < fams.length; i++) {
-          if (stopped || !heeftLock()) return;
-const naam = fams[i];
+  const naam = fams[i];
+const t0 = Date.now();
 let res = null, tab = null, fout = null;
 try { const x = await haalOp(naam); res = x.r; tab = x.tab; } catch (e) { fout = e.message || 'Fout'; }
+const t1 = Date.now();
 
 try {
   if (fout) {
@@ -1568,6 +1578,7 @@ try {
     slaLedenOp(naam, res.leden);
     await verwerk(naam, res.n, 'automatisch');
   }
+  console.log(`[aandelen] ${naam}: pagina gelezen na ${t1 - t0} ms, verwerkt na ${Date.now() - t1} ms${fout ? ' (fout: ' + fout + ')' : ''}`);
   if (i < fams.length - 1) await pauze();
 } finally {
   if (tab) sluit(tab);   // vlak voor de volgende familie (of aan het einde van de ronde)
@@ -1774,6 +1785,7 @@ try {
       onMenuToggle(open) { if (!open) { openMenus = 0; stopMenuTimer(); } },
       start() {
         stopped = false;
+        if (isScan) { scanPagina(); return; }   // tabblad door de tracker geopend: alleen uitlezen
         if (scanId) { scanPagina(scanId); return; }   // tabblad door de tracker geopend: alleen uitlezen
         if (/\/clanprofile\.php$/i.test(location.pathname)) registreerBezoek();   // handmatig bezoek
         if (!isTop) return;
