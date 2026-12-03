@@ -249,8 +249,7 @@
 
     const kleur = rest => rest > 180 ? '#ff3b3b' : (rest > 30 ? '#ffd400' : '#00ff3c');
     const pad = n => (n < 10 ? '0' : '') + n;
-    const klokMs = ms => klok(ms) + '.' + String(ms % 1000).padStart(3, '0');
-    const KEY_LAATSTE = 'ohLaatsteScan';   // tijdstip van de vorige scan, overleeft paginaverversingen
+    const klok = ms => { const d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); };
 
     /* HH:MM:SS (of HH:MM) -> dichtstbijzijnde moment met die lokale kloktijd (gisteren/vandaag/morgen) */
     function parseKlok(str) {
@@ -2081,6 +2080,7 @@ const duikTellerModule = (() => {
     const punten = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
     const pad = n => (n < 10 ? '0' : '') + n;
     const klok = ms => { const d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); };
+    const KEY_LAATSTE = 'ohLaatsteScan';   // tijdstip van de vorige scan, overleeft paginaverversingen
 
     const parseCash = td => {
       const c = td.cloneNode(true);
@@ -2147,7 +2147,7 @@ const duikTellerModule = (() => {
       } finally { flushing = false; }
     }
 
-    function melden(naam, tr, prevC, cash, uren, tf, prevT, detT) {
+    function melden(naam, prevC, cash, uren, tf, prevT, detT) {
       const nu = detT;
       const id = naam.toLowerCase() + '|' + prevC + '>' + cash;
       const seen = GM_getValue(KEY_SEEN, {}) || {};
@@ -2203,7 +2203,7 @@ const duikTellerModule = (() => {
           const tf = tarief(naam);   // alleen opzoeken als het geld echt is gedaald
           if (diff % tf.perUur === 0) {
             const uren = diff / tf.perUur;
-            if (uren >= 1 && uren <= MAX_UREN) melden(naam, tr, prev.c, cash, uren, tf, Math.max(prev.t, vorigeScan), nu);
+            if (uren >= 1 && uren <= MAX_UREN) melden(naam, prev.c, cash, uren, tf, Math.max(prev.t, vorigeScan), nu);
           }
         }
         if (!prev || prev.c !== cash || nu - prev.t > 2000) { snap[key] = { c: cash, t: nu }; dirty = true; }
@@ -2346,7 +2346,7 @@ function applyAll() {
   }));
 
   // Paneel alleen in het hoofdvenster (niet in iframes)
-  if (!isTop) return;
+  if (!isTop || isScan) return;
 
   /* =====================================================
      PANEEL
