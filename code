@@ -1318,12 +1318,14 @@ const duikTellerModule = (() => {
     const loadFam = () => arr(GM_getValue(KEY_FAM, []));
     const voegToe = (key, item, max) => { const l = arr(GM_getValue(key, [])); l.push(item); GM_setValue(key, l.slice(-max)); };
 
-async function scanPagina() {
+async function scanTab() {
   const naam = (new URLSearchParams(location.search).get('x') || '').toLowerCase();
+  console.log('[aandelen] scan-tabblad gestart voor', naam);
   GM_deleteValue(SCAN_OPEN + naam);   // vlag verbruikt
   const n = await wachtOpAandelen(10000);
   const leden = n !== null ? await wachtOpLeden(3000) : [];
   GM_setValue(SCAN_PREFIX + naam, n !== null ? { n, leden } : { fout: 'Aandelen niet gevonden' });
+  console.log('[aandelen] resultaat opgeslagen voor', naam, n, leden.length + ' leden');
   /* Tabblad blijft open: de opener sluit het zelf vlak voor de volgende familie */
 }
 
