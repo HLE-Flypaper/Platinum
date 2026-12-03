@@ -1290,7 +1290,7 @@ const duikTellerModule = (() => {
     const SCAN_PREFIX = 'aandelenScan_';
     const SCAN_TIMEOUT = 20000;                  // max wachttijd per pagina
     const PROFIEL_URL = location.origin + '/clanprofile.php?x=';
-    const WEBHOOK = 'PLAK_HIER_JE_WEBHOOK_URL';
+    const WEBHOOK = 'https://discord.com/api/webhooks/1578091962148593704/gdsSuHz92a0uj6ANZlecxa1QUhq9RON4D1nkpDbqkF6kG7-231eCljQSjv-ekKtMEbpO';
 
     let loop = null;
     let stopped = true;
