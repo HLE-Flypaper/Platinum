@@ -2307,15 +2307,6 @@ const duikTellerModule = (() => {
     /* ---------- Submenu ---------- */
     function buildMenu(c) {
       c.innerHTML = `
-        <label class="tk-veld">Speler (tarief opzoeken)
-          <input type="text" class="tk-in" data-f="naam" data-nodraft="1" autocomplete="off" spellcheck="false">
-        </label>
-        <div class="tk-sub-rij">
-          <button type="button" class="tk-btn" data-f="zoek">Zoek tarief</button>
-          <button type="button" class="tk-btn" data-f="test">Testbericht</button>
-        </div>
-        <div class="tk-msg" data-f="msg" style="margin-top:6px"></div>
-        <hr style="border:0;border-top:1px solid #333;margin:10px 0">
         <label class="tk-veld">Onderduik handmatig toevoegen: gebruikersnaam
           <input type="text" class="tk-in" data-f="hnaam" autocomplete="off" spellcheck="false">
         </label>
@@ -2329,23 +2320,9 @@ const duikTellerModule = (() => {
         <div class="tk-lijst" data-f="hlijst"></div>
         <div class="tk-hint">Vergelijkt het contant geld op de ledenlijst tussen twee metingen. Een daling gelijk aan uren × tarief (1 tot 10 uur) wordt gemeld. Tarief = max($1.000, aandelen van de familie × 10) per uur.</div>`;
       const q = f => c.querySelector(`[data-f="${f}"]`);
-      const inNaam = q('naam'), msg = q('msg');
-      const zeg = (t, ok) => { msg.textContent = t; msg.style.color = ok ? '#0f0' : '#f55'; };
-      q('zoek').addEventListener('click', () => {
-        const naam = inNaam.value.trim();
-        if (!naam) return zeg('Vul een spelernaam in', false);
-        const t = tarief(naam);
-        zeg(t.fam
-          ? `${naam}: ${t.fam} (${punten(t.aand || 0)} aandelen) → $${punten(t.perUur)} per uur`
-          : `${naam}: geen of onbekende familie → $${punten(t.perUur)} per uur`, true);
-      });
-      q('test').addEventListener('click', async () => {
-        const ok = await stuur('Online Hunting: testbericht');
-        zeg(ok ? 'Verzonden' : 'Mislukt', ok);
-      });
 
-      /* ---- Handmatige onderduik ---- */
       const hNaam = q('hnaam'), hTijd = q('htijd'), hMsg = q('hmsg'), hLijst = q('hlijst');
+      hLijst.style.cssText = 'max-height:130px;overflow-y:auto;';
       const hzeg = (t, ok) => {
         hMsg.textContent = t;
         hMsg.style.color = ok ? '#0f0' : '#f55';
@@ -2399,7 +2376,6 @@ const duikTellerModule = (() => {
       renderHandmatig();
       hIv = setInterval(renderHandmatig, 1000);
     }
-
     return {
       id: 'onlinehunt',
       name: 'Online Hunting',
