@@ -2576,6 +2576,269 @@ const duikTellerModule = (() => {
     };
   })();
 
+  /* ---------- Module 10: Detective-wachtrij (namen uit de gedeelde database, steeds de volgende invullen) ---------- */
+  const detHireModule = (() => {
+    const DB = 'https://platinum-a74e6-default-rtdb.europe-west1.firebasedatabase.app';
+    const KEY_LIJST = 'dhLijst';     // werklijst: { namen: [...], t }
+    const KEY_IDX = 'dhIdx';         // index van de naam die nu aan de beurt is
+    const KEY_MAXUUR = 'dhMaxUur';   // namen ouder dan dit aantal uren worden genegeerd (0 = geen limiet)
+    const PER_PAGINA = 30;           // spelers per pagina op positie.php
+
+    let badge = null, wacht = null, statusEl = null, namenEl = null, paginaBox = null;
+
+    const posKey = n => 'p' + String(n).padStart(4, '0');   // "p" ervoor, anders maakt Firebase er een array van
+    const keyPos = k => parseInt(k.slice(1), 10);
+    const eigenNaam = () => ((document.querySelector('.tb-naam') || {}).textContent || '').trim().toLowerCase();
+
+    function fb(method, pad, body, query) {
+      return new Promise((ok, fout) => {
+        GM_xmlhttpRequest({
+          method,
+          url: `${DB}/${pad}.json${query || ''}`,
+          headers: { 'Content-Type': 'application/json' },
+          data: body === undefined ? undefined : JSON.stringify(body),
+          timeout: 10000,
+          onload: r => (r.status >= 200 && r.status < 300)
+            ? ok(r.responseText ? JSON.parse(r.responseText) : null)
+            : fout(new Error('HTTP ' + r.status)),
+          onerror: () => fout(new Error('netwerk')),
+          ontimeout: () => fout(new Error('timeout'))
+        });
+      });
+    }
+
+    const lees = () => {
+      const l = GM_getValue(KEY_LIJST, null);
+      return l && Array.isArray(l.namen) ? l : { namen: [], t: 0 };
+    };
+    const idx = () => Math.max(0, Number(GM_getValue(KEY_IDX, 0)) || 0);
+    const zetIdx = i => { GM_setValue(KEY_IDX, Math.max(0, i)); toon(); };
+
+    function tekst() {
+      const l = lees(), i = idx();
+      if (!l.namen.length) return 'Geen lijst geladen';
+      if (i >= l.namen.length) return `Klaar (${l.namen.length} / ${l.namen.length})`;
+      return `${i + 1} / ${l.namen.length} · ${l.namen[i]}`;
+    }
+    function toon() {
+      if (badge) badge.querySelector('[data-f="tel"]').textContent = tekst();
+      if (statusEl) statusEl.textContent = tekst();
+      if (namenEl) renderNamen();
+    }
+
+    /* ---------- positie.php: pagina opslaan in de database ---------- */
+    function melding(t, ok) {
+      if (!paginaBox) return;
+      const m = paginaBox.querySelector('[data-f="msg"]');
+      m.textContent = t;
+      m.style.color = ok ? '#0f0' : '#f55';
+    }
+
+    function bouwPaginaBox() {
+      if (paginaBox) return;
+      paginaBox = document.createElement('div');
+      paginaBox.style.cssText = 'position:fixed;top:90px;right:10px;z-index:2147483000;padding:8px 10px;background:rgba(17,17,17,.92);color:#eee;border:1px solid #0f0;border-radius:8px;font:12px/1.4 sans-serif;pointer-events:none;';
+      paginaBox.innerHTML = '<div style="font-weight:bold;color:#0f0;">Detective-wachtrij</div><div data-f="msg"></div>';
+      document.body.appendChild(paginaBox);
+    }
+
+    async function registreerPagina() {
+      const sp = new URLSearchParams(location.search);
+      if (sp.get('s') || sp.get('q')) return melding('Gefilterde lijst: niet opgeslagen', false);
+      const nu = Date.now(), upd = {};
+      let max = 0;
+      document.querySelectorAll('.transaction-row').forEach(rij => {
+        const kol = rij.querySelectorAll('.transaction-column');
+        const pos = parseInt(kol[0] && kol[0].textContent, 10);
+        const a = rij.querySelector('a[href*="profile.php?x="]');
+        if (!a || isNaN(pos)) return;
+        upd[posKey(pos)] = { n: a.textContent.trim(), t: nu };
+        if (pos > max) max = pos;
+      });
+      const aantal = Object.keys(upd).length;
+      if (!aantal) return;
+      try {
+        if (aantal < PER_PAGINA) {   // laatste pagina: alles erachter is niet meer in de lijst
+          const keys = (await fb('GET', 'positie', undefined, '?shallow=true')) || {};
+          Object.keys(keys).forEach(k => { if (keyPos(k) > max) upd[k] = null; });
+        }
+        await fb('PATCH', 'positie', upd);
+        melding(`${aantal} namen opgeslagen (plek ${Math.min(...Object.keys(upd).filter(k => upd[k]).map(keyPos))} t/m ${max})`, true);
+      } catch (e) {
+        melding('Opslaan mislukt: ' + e.message, false);
+      }
+    }
+
+    /* ---------- Database -> werklijst ---------- */
+    async function laad(van, tot) {
+      const data = (await fb('GET', 'positie')) || {};
+      const eigen = eigenNaam();
+      const nu = Date.now();
+      const maxMs = (Number(GM_getValue(KEY_MAXUUR, 24)) || 0) * 3600000;
+      const lijst = Object.keys(data)
+        .map(k => ({ pos: keyPos(k), n: data[k] && data[k].n, t: data[k] && data[k].t }))
+        .filter(x => x.n && x.t && x.pos >= van && x.pos <= tot && (!maxMs || nu - x.t <= maxMs))
+        .sort((a, b) => a.pos - b.pos);
+      const nieuwste = {};   // dezelfde naam op twee plekken: de meest recente telt
+      lijst.forEach(x => { const k = x.n.toLowerCase(); if (!nieuwste[k] || x.t > nieuwste[k].t) nieuwste[k] = x; });
+      const namen = lijst
+        .filter(x => nieuwste[x.n.toLowerCase()] === x && x.n.toLowerCase() !== eigen)
+        .map(x => x.n);
+      return { namen, totaal: Object.keys(data).length };
+    }
+
+    /* ---------- Lijst bekijken en aanpassen ---------- */
+    function renderNamen() {
+      const l = lees(), nu = idx();
+      namenEl.textContent = '';
+      l.namen.forEach((n, i) => {
+        const rij = document.createElement('div');
+        rij.className = 'tk-lrij';
+        const t = document.createElement('span');
+        t.textContent = `${i === nu ? '▶ ' : ''}${i + 1}. ${n}`;
+        if (i < nu) t.style.opacity = '.5';
+        const x = document.createElement('button');
+        x.type = 'button';
+        x.className = 'tk-x';
+        x.textContent = '×';
+        x.title = 'Verwijderen';
+        x.addEventListener('click', () => verwijder(i));
+        rij.append(t, x);
+        namenEl.appendChild(rij);
+      });
+    }
+
+    function verwijder(i) {
+      const l = lees();
+      l.namen.splice(i, 1);
+      GM_setValue(KEY_LIJST, l);
+      if (i < idx()) GM_setValue(KEY_IDX, idx() - 1);   // teller blijft bij dezelfde naam
+      toon();
+      vul();
+    }
+
+    /* ---------- detective.php ---------- */
+    function vul() {
+      const inp = document.getElementById('sVictim');
+      if (!inp) return;
+      inp.value = lees().namen[idx()] || '';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));   // zodat de prijsberekening van de pagina meedoet
+      inp.focus();
+      toon();
+    }
+
+    function bouwBadge() {
+      if (badge) return true;
+      const plek = document.querySelector('.dt-veld-persoon');
+      if (!plek) return false;
+      badge = document.createElement('div');
+      badge.style.cssText = 'display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;';
+      badge.innerHTML = '<span data-f="tel" style="flex:1"></span>' +
+        '<button type="button" data-f="terug" title="Een naam terug">◂</button>' +
+        '<button type="button" data-f="skip" title="Naam overslaan">▸</button>' +
+        '<button type="button" data-f="reset" title="Opnieuw beginnen">⟲</button>';
+      badge.querySelectorAll('button').forEach(b => { b.style.cssText = 'padding:2px 8px;cursor:pointer;'; });
+      const q = f => badge.querySelector(`[data-f="${f}"]`);
+      q('terug').addEventListener('click', () => { zetIdx(idx() - 1); vul(); });
+      q('skip').addEventListener('click', () => { zetIdx(idx() + 1); vul(); });
+      q('reset').addEventListener('click', () => { zetIdx(0); vul(); });
+      plek.appendChild(badge);
+      return true;
+    }
+
+    /* Bij verzenden: alleen verder als de verstuurde naam de verwachte naam was */
+    function opSubmit(e) {
+      if (!e.target || e.target.id !== 'dtHuurForm') return;
+      const inp = document.getElementById('sVictim');
+      const namen = lees().namen, i = idx();
+      if (!inp || i >= namen.length || inp.value.trim().toLowerCase() !== namen[i].toLowerCase()) return;
+      zetIdx(i + 1);
+      [400, 1200].forEach(ms => setTimeout(vul, ms));   // voor als de pagina niet herlaadt
+    }
+
+    /* ---------- Submenu ---------- */
+    function buildMenu(c) {
+      c.innerHTML = `
+        <label class="tk-veld">Van positie
+          <input type="text" inputmode="numeric" class="tk-in" data-f="van" value="1" data-nodraft="1" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="tk-veld">Tot positie
+          <input type="text" inputmode="numeric" class="tk-in" data-f="tot" value="30" data-nodraft="1" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="tk-veld">Negeer namen ouder dan (uren, 0 = geen limiet)
+          <input type="text" inputmode="numeric" class="tk-in" data-f="maxuur" data-nodraft="1" autocomplete="off" spellcheck="false">
+        </label>
+        <div class="tk-sub-rij">
+          <button type="button" class="tk-btn" data-f="laad">Laad uit database</button>
+          <button type="button" class="tk-btn" data-f="reset">Teller resetten</button>
+          <button type="button" class="tk-btn" data-f="leeg">Leegmaken</button>
+        </div>
+        <div class="tk-msg" data-f="msg" style="margin-top:6px"></div>
+        <div class="tk-hint" data-f="status"></div>
+        <div class="tk-lijst" data-f="namen" style="max-height:130px;overflow-y:auto;"></div>
+        <div class="tk-hint">Op positie.php worden de namen die je doorbladert automatisch in de gedeelde database gezet, per positie. "Laad uit database" maakt daar jouw werklijst van. Op detective.php wordt na elke "Huur detectives" de volgende naam ingevuld. Let op de prijs per persoon.</div>`;
+      const q = f => c.querySelector(`[data-f="${f}"]`);
+      statusEl = q('status');
+      namenEl = q('namen');
+      const msg = q('msg');
+      const zeg = (t, ok) => { msg.textContent = t; msg.style.color = ok ? '#0f0' : '#f55'; };
+
+      q('maxuur').value = String(GM_getValue(KEY_MAXUUR, 24));
+      q('maxuur').addEventListener('input', () => {
+        const u = parseFloat(q('maxuur').value.replace(',', '.'));
+        GM_setValue(KEY_MAXUUR, u >= 0 ? u : 24);
+      });
+
+      q('laad').addEventListener('click', async () => {
+        const van = parseInt(q('van').value, 10), tot = parseInt(q('tot').value, 10);
+        if (!(van >= 1) || !(tot >= van)) return zeg('Geef een geldig bereik op', false);
+        zeg('Laden…', true);
+        try {
+          const r = await laad(van, tot);
+          GM_setValue(KEY_LIJST, { namen: r.namen, t: Date.now() });
+          GM_setValue(KEY_IDX, 0);
+          zeg(`${r.namen.length} namen geladen (${r.totaal} in de database)`, true);
+          toon();
+          vul();
+        } catch (e) { zeg('Mislukt: ' + e.message, false); }
+      });
+      q('reset').addEventListener('click', () => { zetIdx(0); vul(); });
+      q('leeg').addEventListener('click', () => {
+        GM_setValue(KEY_LIJST, { namen: [], t: Date.now() });
+        GM_setValue(KEY_IDX, 0);
+        toon();
+        vul();
+      });
+      toon();
+    }
+
+    return {
+      id: 'dethire',
+      name: 'Detective-wachtrij',
+      desc: 'Slaat de spelerslijst op in de gedeelde database en vult na elke "Huur detectives" de volgende naam in',
+      default: false,
+      menus: [{ label: 'Lijst & teller', build: buildMenu }],
+      start() {
+        if (/\/positie\.php$/i.test(location.pathname)) { bouwPaginaBox(); registreerPagina(); return; }
+        if (!/\/detective\.php$/i.test(location.pathname)) return;
+        document.addEventListener('submit', opSubmit, true);
+        let n = 0;
+        wacht = setInterval(() => {
+          if (bouwBadge() || ++n > 25) {
+            clearInterval(wacht); wacht = null;
+            if (badge) vul();
+          }
+        }, 200);
+      },
+      stop() {
+        document.removeEventListener('submit', opSubmit, true);
+        if (wacht) { clearInterval(wacht); wacht = null; }
+        if (badge) { badge.remove(); badge = null; }
+        if (paginaBox) { paginaBox.remove(); paginaBox = null; }
+      }
+    };
+  })();
+
   const MODULES = [spyModule, jtrModule, detsModule, ghostModule, huurModule, duikTellerModule, aandelenModule, onlineHuntModule, flySpyModule];
 
   /* =====================================================
