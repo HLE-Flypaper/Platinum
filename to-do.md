@@ -12,9 +12,6 @@ So you don't get ripped with tons of cash money
 ### Rank-up calculator
 So you don't waste unneccessary stuff to get to a higher rank
 
-### Settings menu
-Different menu colouring, copyright, version, where to put menu etc. 
-
 ### Snel duiken
 Weet niet of dit mogelijk is 
 
