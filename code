@@ -2765,9 +2765,7 @@ const duikTellerModule = (() => {
           <input type="text" inputmode="numeric" class="tk-in" data-f="maxuur" data-nodraft="1" autocomplete="off" spellcheck="false">
         </label>
         <div class="tk-sub-rij">
-          <button type="button" class="tk-btn" data-f="laad">Laad uit database</button>
-          <button type="button" class="tk-btn" data-f="reset">Teller resetten</button>
-          <button type="button" class="tk-btn" data-f="leeg">Leegmaken</button>
+          <button type="button" class="tk-btn" data-f="laad">Laad namen</button>
         </div>
         <div class="tk-msg" data-f="msg" style="margin-top:6px"></div>
         <div class="tk-hint" data-f="status"></div>
@@ -2795,13 +2793,6 @@ const duikTellerModule = (() => {
           toon();
           vul();
         } catch (e) { zeg('Mislukt: ' + e.message, false); }
-      });
-      q('reset').addEventListener('click', () => { zetIdx(0); vul(); });
-      q('leeg').addEventListener('click', () => {
-        GM_setValue(KEY_LIJST, { namen: [], t: Date.now() });
-        GM_setValue(KEY_IDX, 0);
-        toon();
-        vul();
       });
       toon();
     }
