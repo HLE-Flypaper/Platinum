@@ -2583,6 +2583,8 @@ const duikTellerModule = (() => {
     const KEY_IDX = 'dhIdx';         // index van de naam die nu aan de beurt is
     const KEY_MAXUUR = 'dhMaxUur';   // namen ouder dan dit aantal uren worden genegeerd (0 = geen limiet)
     const PER_PAGINA = 30;           // spelers per pagina op positie.php
+    const VAN = 1;                   // vaste positie waar de lijst begint
+    const TOT = 30;                  // vaste positie waar de lijst eindigt
 
     let badge = null, wacht = null, statusEl = null, namenEl = null, paginaBox = null;
 
@@ -2759,12 +2761,6 @@ const duikTellerModule = (() => {
     /* ---------- Submenu ---------- */
     function buildMenu(c) {
       c.innerHTML = `
-        <label class="tk-veld">Van positie
-          <input type="text" inputmode="numeric" class="tk-in" data-f="van" value="1" data-nodraft="1" autocomplete="off" spellcheck="false">
-        </label>
-        <label class="tk-veld">Tot positie
-          <input type="text" inputmode="numeric" class="tk-in" data-f="tot" value="30" data-nodraft="1" autocomplete="off" spellcheck="false">
-        </label>
         <label class="tk-veld">Negeer namen ouder dan (uren, 0 = geen limiet)
           <input type="text" inputmode="numeric" class="tk-in" data-f="maxuur" data-nodraft="1" autocomplete="off" spellcheck="false">
         </label>
@@ -2790,11 +2786,9 @@ const duikTellerModule = (() => {
       });
 
       q('laad').addEventListener('click', async () => {
-        const van = parseInt(q('van').value, 10), tot = parseInt(q('tot').value, 10);
-        if (!(van >= 1) || !(tot >= van)) return zeg('Geef een geldig bereik op', false);
         zeg('Laden…', true);
         try {
-          const r = await laad(van, tot);
+          const r = await laad(VAN, TOT);
           GM_setValue(KEY_LIJST, { namen: r.namen, t: Date.now() });
           GM_setValue(KEY_IDX, 0);
           zeg(`${r.namen.length} namen geladen (${r.totaal} in de database)`, true);
