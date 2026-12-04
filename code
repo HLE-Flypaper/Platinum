@@ -2838,7 +2838,7 @@ const duikTellerModule = (() => {
   let killed = false;
   const running = {};
 
-  let knop = null, paneel = null, tkStyle = null, menuId = null, kleurStyleEl = null;
+  let knop = null, paneel = null, tkStyle = null, menuId = null, kleurStyleEl = null, hoekStyleEl = null;
   const listenerIds = [];
   let refreshUI = () => {};
 
@@ -2877,6 +2877,7 @@ function applyAll() {
     if (paneel) { paneel.remove(); paneel = null; }
     if (tkStyle) { tkStyle.remove(); tkStyle = null; }
     if (kleurStyleEl) { kleurStyleEl.remove(); kleurStyleEl = null; }
+    if (hoekStyleEl) { hoekStyleEl.remove(); hoekStyleEl = null; }
 
     if (menuId !== null) {
       try { GM_unregisterMenuCommand(menuId); } catch (e) {}
@@ -3172,6 +3173,55 @@ function applyAll() {
   };
   toonKleur();
   listenerIds.push(GM_addValueChangeListener(KLEUR_KEY, () => { if (!killed) toonKleur(); }));
+
+  /* ---------- Menupositie ---------- */
+  const HOEK_KEY = 'toolkitHoek';
+  const HOEKEN = [
+    { id: 'tl', naam: 'Linksboven',             icoon: '↖' },
+    { id: 'tr', naam: 'Rechtsboven',            icoon: '↗' },
+    { id: 'bl', naam: 'Linksonder (standaard)', icoon: '↙' },
+    { id: 'br', naam: 'Rechtsonder',            icoon: '↘' }
+  ];
+
+  function pasHoekToe(id) {
+    if (hoekStyleEl) { hoekStyleEl.remove(); hoekStyleEl = null; }
+    if (!id || id === 'bl') return;   // standaard: originele plek
+    const v = id[0] === 't' ? 'top' : 'bottom';
+    const h = id[1] === 'r' ? 'right' : 'left';
+    hoekStyleEl = GM_addStyle(`
+      #tk-knop   { top:auto !important; bottom:auto !important; left:auto !important; right:auto !important; ${v}:12px !important; ${h}:12px !important; }
+      #tk-paneel { top:auto !important; bottom:auto !important; left:auto !important; right:auto !important; ${v}:54px !important; ${h}:12px !important; }
+    `);
+  }
+
+  const hoekRij = document.createElement('div');
+  hoekRij.className = 'tk-rij';
+  hoekRij.style.cssText = 'flex-direction:column;align-items:flex-start;';
+  const hoekLabel = document.createElement('div');
+  hoekLabel.innerHTML = 'Menupositie<small>Kies in welke hoek de knop en het menu staan</small>';
+  const hoekKnoppen = document.createElement('div');
+  hoekKnoppen.style.cssText = 'display:flex;gap:8px;margin-top:6px;';
+  const hoekBtns = [];
+  HOEKEN.forEach(h => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.title = h.naam;
+    b.textContent = h.icoon;
+    b.style.cssText = 'width:32px;height:28px;border-radius:6px;background:#222;color:#eee;border:2px solid #444;cursor:pointer;font-size:15px;padding:0;';
+    b.addEventListener('click', () => { GM_setValue(HOEK_KEY, h.id); toonHoek(); });
+    hoekBtns.push([b, h]);
+    hoekKnoppen.appendChild(b);
+  });
+  hoekRij.append(hoekLabel, hoekKnoppen);
+  settingsP.appendChild(hoekRij);
+
+  const toonHoek = () => {
+    const nu = GM_getValue(HOEK_KEY, 'bl');
+    pasHoekToe(nu);
+    hoekBtns.forEach(([b, h]) => { b.style.borderColor = h.id === nu ? '#fff' : '#444'; });
+  };
+  toonHoek();
+  listenerIds.push(GM_addValueChangeListener(HOEK_KEY, () => { if (!killed) toonHoek(); }));
 
   const masterRij = document.createElement('div');
   masterRij.className = 'tk-rij tk-master';
