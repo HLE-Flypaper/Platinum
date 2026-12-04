@@ -2584,7 +2584,7 @@ const duikTellerModule = (() => {
     const KEY_MAXUUR = 'dhMaxUur';   // namen ouder dan dit aantal uren worden genegeerd (0 = geen limiet)
     const PER_PAGINA = 30;           // spelers per pagina op positie.php
     const VAN = 1;                   // vaste positie waar de lijst begint
-    const TOT = 30;                  // vaste positie waar de lijst eindigt
+    const TOT = 3000;                  // vaste positie waar de lijst eindigt
 
     let badge = null, wacht = null, statusEl = null, namenEl = null, paginaBox = null;
 
