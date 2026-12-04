@@ -1995,6 +1995,7 @@ const duikTellerModule = (() => {
 
     /* ---------- Koppeling voor andere modules ---------- */
     const api = {
+      claim: id => fbClaim(id),
       /* Alle laatste standen: { 'memento-mori': { naam, aandelen, vorig, gewijzigd, t, bron, bezoeken, ... } } */
       data: () => GM_getValue(KEY_DATA, {}) || {},
       /* Laatste bekende aantal aandelen van één familie (of null) */
@@ -2130,30 +2131,64 @@ const duikTellerModule = (() => {
       });
     }
 
-    /* Wachtrij leegmaken: alleen in het hoofdvenster, want dat blijft staan terwijl de ledenlijst ververst */
+    const MY_ID = Math.random().toString(36).slice(2);
+    const KEY_FLUSHLOCK = 'ohFlushLock';
+    const KEY_SENT = 'ohVerstuurd';      // al verstuurde berichten { id: tijd }
+
     async function flush() {
       if (flushing) return;
       flushing = true;
       try {
         for (let g = 0; g < 20; g++) {
           const nu = Date.now();
-          const q = arr(GM_getValue(KEY_QUEUE, []));
-          const it = q.find(x => x && x.tekst && (!x.lock || nu - x.lock > LOCK_MS));
+          const it = arr(GM_getValue(KEY_QUEUE, [])).find(x => x && x.tekst && x.id);
           if (!it) return;
-          it.lock = nu;
-          GM_setValue(KEY_QUEUE, q);
-          const ok = await stuur(it.tekst);
-          const q2 = arr(GM_getValue(KEY_QUEUE, []));
-          if (ok) {
-            GM_setValue(KEY_QUEUE, q2.filter(x => x.id !== it.id));
-          } else {
-            const x = q2.find(y => y.id === it.id);
-            if (x) { x.lock = Date.now() - LOCK_MS + 5000; GM_setValue(KEY_QUEUE, q2); }   // over 5 s opnieuw
-            return;
+
+          /* Slot claimen: schrijf mijn id, wacht even en kijk of het nog van mij is */
+          const l = GM_getValue(KEY_FLUSHLOCK, null);
+          if (l && l.id !== MY_ID && nu - l.t < LOCK_MS) return;
+          GM_setValue(KEY_FLUSHLOCK, { id: MY_ID, t: nu });
+          await sleep(250);
+          const l2 = GM_getValue(KEY_FLUSHLOCK, null);
+          if (!l2 || l2.id !== MY_ID) return;
+
+          const verwijder = () => GM_setValue(KEY_QUEUE, arr(GM_getValue(KEY_QUEUE, [])).filter(x => x && x.id !== it.id));
+          if (!arr(GM_getValue(KEY_QUEUE, [])).some(x => x && x.id === it.id)) continue;   // al door een andere tab afgehandeld
+
+          const sent = GM_getValue(KEY_SENT, {}) || {};
+          if (sent[it.id]) { verwijder(); continue; }
+          sent[it.id] = Date.now();
+          for (const k in sent) if (Date.now() - sent[k] > 3600000) delete sent[k];
+          GM_setValue(KEY_SENT, sent);
+
+          /* Atomaire claim in de gedeelde database: maar één tab (of gebruiker) mag dit bericht versturen */
+          let g = null;
+          try { g = await aandelenModule.api.claim('h_' + String(it.id).toLowerCase().replace(/[^a-z0-9]/g, '_')); } catch (e) {}
+          if (g === false) {
+            verwijder();
+            const s3 = GM_getValue(KEY_SENT, {}) || {};
+            s3[it.id] = Date.now();
+            GM_setValue(KEY_SENT, s3);
+            continue;   // iemand anders verstuurt dit al
           }
+
+          const ok = await stuur(it.tekst);
+          if (ok) {
+            verwijder();
+          } else {
+            const s2 = GM_getValue(KEY_SENT, {}) || {};
+            delete s2[it.id];
+            GM_setValue(KEY_SENT, s2);
+            return;   // de volgende ronde probeert het opnieuw
+          }
+          GM_setValue(KEY_FLUSHLOCK, { id: MY_ID, t: Date.now() });
           await sleep(500);
         }
-      } finally { flushing = false; }
+      } finally {
+        flushing = false;
+        const l = GM_getValue(KEY_FLUSHLOCK, null);
+        if (l && l.id === MY_ID) GM_deleteValue(KEY_FLUSHLOCK);
+      }
     }
 
     /* Eindtijd van een onderduik bewaren; verlopen eindtijden (> 1 min geleden) worden opgeruimd */
@@ -2175,10 +2210,11 @@ const duikTellerModule = (() => {
     function opslaanFly(key, t) {
       const alle = GM_getValue(KEY_FLY, {}) || {};
       for (const k in alle) {
-        alle[k] = arr(alle[k]).filter(x => t - x < 600000);   // ouder dan 10 min weggooien
+        alle[k] = arr(alle[k]).filter(x => t - x < 1800000);   // 30 minuten bewaren
         if (!alle[k].length) delete alle[k];
       }
-      (alle[key] = arr(alle[key])).push(t);
+      if (arr(alle[key]).length) return;                       // al een vlucht in de laatste 30 minuten
+      alle[key] = [t];
       GM_setValue(KEY_FLY, alle);
     }
 
@@ -2223,8 +2259,11 @@ const duikTellerModule = (() => {
       ];
       if (diff <= 4000) regels.push('⚠ Dit bedrag kan ook een beveiliging zijn.');
       if (cash > WAARSCHUW_MIN_CONTANT) regels.push(`⚠ MONEYKILL! DEZE PERSOON DUIKT NET MET $${punten(cash)} CONTANT`);
+      if (!tf.fam) regels.push('⚠ Familie onbekend: het tarief kan afwijken.');
 
       const q = arr(GM_getValue(KEY_QUEUE, []));
+      const verstuurd = GM_getValue(KEY_SENT, {}) || {};
+      if (verstuurd[id] || q.some(x => x && x.id === id)) return;
       q.push({ id, tekst: regels.join('\n') });
       GM_setValue(KEY_QUEUE, q.slice(-MAX_QUEUE));
       console.log('[hunting] gedetecteerd:', naam, uren, 'uur');
@@ -2259,13 +2298,14 @@ const duikTellerModule = (() => {
           const diff = prev.c - cash;
           const tf = tarief(naam);
           const meting = Math.max(prev.t, vorigeScan);
-          if (diff === FLY_KOSTEN) {
-            opslaanFly(key, nu);   // alleen een vlucht
-          } else if (diff % tf.perUur === 0 && diff / tf.perUur >= 1 && diff / tf.perUur <= MAX_UREN) {
-            melden(naam, prev.c, cash, diff / tf.perUur, tf, meting, nu, false);   // alleen een duik
+          const uren1 = diff / tf.perUur;
+          if (diff % tf.perUur === 0 && uren1 >= 1 && uren1 <= MAX_UREN) {
+            melden(naam, prev.c, cash, uren1, tf, meting, nu, false);   // duik (ook bij precies $10.000)
+          } else if (diff === FLY_KOSTEN) {
+            opslaanFly(key, nu);                                        // $10.000 past niet bij het tarief: vlucht
           } else if (diff > FLY_KOSTEN && (diff - FLY_KOSTEN) % tf.perUur === 0) {
             const uren = (diff - FLY_KOSTEN) / tf.perUur;
-            if (uren >= 1 && uren <= MAX_UREN) melden(naam, prev.c, cash, uren, tf, meting, nu, true);   // vlucht + duik tegelijk
+            if (uren >= 1 && uren <= MAX_UREN) melden(naam, prev.c, cash, uren, tf, meting, nu, true);   // vlucht + duik
           }
         }
         if (!prev || prev.c !== cash || nu - prev.t > 2000) { snap[key] = { c: cash, t: nu }; dirty = true; }
@@ -2421,8 +2461,143 @@ const duikTellerModule = (() => {
       }
     };
   })();
+  /* ---------- Module 9: Fly & Spy (vlucht gezien -> meteen zoeken op de open spion-tab) ---------- */
+  const flySpyModule = (() => {
+    const KEY_SNAP = 'fsSnap';           // laatst geziene contant per speler { naam: { c, t } }
+    const KEY_REQ = 'fsVerzoek';         // verzoek van de ledenlijst aan de spion-tab { naam, t, id }
+    const FLY_KOSTEN = 10000;            // een vlucht kost precies dit bedrag
+    const SCAN_MS = 200;
+    const MAX_GAP = 10000;               // metingen verder uit elkaar worden niet vergeleken
+    const MAX_AGE_MS = 10000;            // verzoeken ouder dan dit worden genegeerd
+    const TOKEN_MS = 60000;              // reCAPTCHA-token zo vaak vernieuwen op de spion-tab
 
-  const MODULES = [spyModule, jtrModule, detsModule, ghostModule, huurModule, duikTellerModule, aandelenModule, onlineHuntModule];
+    let scanIv = null, tokenIv = null, lid = null;
+    let laatsteId = '';
+
+    const parseCash = td => {
+      const c = td.cloneNode(true);
+      c.querySelectorAll('.jtr-timer').forEach(e => e.remove());
+      const s = c.textContent.replace(/[^0-9]/g, '');
+      return s ? Number(s) : null;
+    };
+
+    /* ---------- Ledenlijst: daling van precies $10.000 = vlucht ---------- */
+    function scan() {
+      const kop = document.querySelector('table.list-table thead');
+      if (!kop || !/contant/i.test(kop.textContent)) return;
+      const rows = document.querySelectorAll('table.list-table tbody tr');
+      if (!rows.length) return;
+
+      const snap = GM_getValue(KEY_SNAP, {}) || {};
+      const nu = Date.now();
+      let dirty = false;
+
+      rows.forEach(tr => {
+        if (tr.classList.contains('current-user')) return;
+        const link = tr.querySelector('a[href*="profile.php?x="]');
+        const cashTd = tr.children[2];
+        if (!link || !cashTd) return;
+        let naam;
+        try { naam = new URL(link.href, location.href).searchParams.get('x'); } catch (e) { return; }
+        if (!naam) return;
+        const cash = parseCash(cashTd);
+        if (cash === null) return;
+
+        const key = naam.toLowerCase();
+        const prev = snap[key];
+        if (prev && nu - prev.t <= MAX_GAP && prev.c - cash === FLY_KOSTEN) {
+          GM_setValue(KEY_REQ, { naam, t: nu, id: key + '|' + nu });
+          console.log('[flyspy] vlucht gezien:', naam, '→ zoeken');
+        }
+        if (!prev || prev.c !== cash || nu - prev.t > 2000) { snap[key] = { c: cash, t: nu }; dirty = true; }
+      });
+
+      for (const k in snap) if (nu - snap[k].t > 600000) { delete snap[k]; dirty = true; }
+      if (dirty) GM_setValue(KEY_SNAP, snap);
+    }
+
+    /* ---------- Spion-tab: invullen en meteen op "Zoek!" drukken ---------- */
+    const spiegelForm = () => {
+      const inp = document.getElementById('searchPlayer');
+      return inp ? { inp, form: inp.closest('form') } : null;
+    };
+
+    function zoek(naam) {
+      const f = spiegelForm();
+      if (!f || !f.form) return;
+      f.inp.value = naam;
+      const knop = f.form.querySelector('button[name="x"]') || f.form.querySelector('button[type="submit"]');
+      try { f.form.requestSubmit(knop || undefined); } catch (e) { if (knop) knop.click(); }
+    }
+
+    /* Het reCAPTCHA-token verloopt snel: op de achtergrond vernieuwen, zodat zoeken altijd direct kan */
+    function vernieuwToken() {
+      if (!document.getElementById('recaptchaResponse')) return;
+      const src = document.querySelector('script[src*="recaptcha/enterprise.js"]');
+      const sleutel = (src && /render=([^&]+)/.exec(src.src) || [])[1] || '6LcXW2wsAAAAAAxhOZlJ9EjKez1_M5vmPFPxROIw';
+      try {
+        const s = document.createElement('script');
+        s.textContent = `(function(){try{grecaptcha.enterprise.ready(function(){grecaptcha.enterprise.execute(${JSON.stringify(sleutel)},{action:'spion'}).then(function(t){var e=document.getElementById('recaptchaResponse');if(e)e.value=t;});});}catch(e){}})();`;
+        document.documentElement.appendChild(s);
+        s.remove();
+      } catch (e) {}
+    }
+
+    function opVerzoek(n, o, v) {
+      if (!v || !v.id || v.id === laatsteId) return;
+      if (Date.now() - v.t > MAX_AGE_MS) return;
+      if (!spiegelForm()) return;        // alleen de tab met het spion-formulier handelt dit af
+      laatsteId = v.id;
+      console.log('[flyspy] zoeken op', v.naam);
+      zoek(v.naam);
+    }
+
+    /* ---------- Submenu: handmatig testen ---------- */
+    function buildMenu(c) {
+      c.innerHTML = `
+        <label class="tk-veld">Test: speler zoeken op de open spion-tab
+          <input type="text" class="tk-in" data-f="naam" data-nodraft="1" autocomplete="off" spellcheck="false">
+        </label>
+        <div class="tk-sub-rij">
+          <button type="button" class="tk-btn" data-f="go">Zoek nu</button>
+          <span class="tk-msg" data-f="msg"></span>
+        </div>
+        <div class="tk-hint">Zodra er op de ledenlijst een daling van precies $10.000 wordt gezien (een vlucht), wordt die speler meteen gezocht op de spion-tab die al open staat. Elke zoekopdracht kost $5.000.</div>`;
+      const q = f => c.querySelector(`[data-f="${f}"]`);
+      const go = () => {
+        const naam = q('naam').value.trim();
+        const m = q('msg');
+        if (!naam) { m.textContent = 'Vul een naam in'; m.style.color = '#f55'; return; }
+        GM_setValue(KEY_REQ, { naam, t: Date.now(), id: 'test|' + Date.now() });
+        m.textContent = 'Verzonden naar spion-tab'; m.style.color = '#0f0';
+      };
+      q('go').addEventListener('click', go);
+      q('naam').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+    }
+
+    return {
+      id: 'flyspy',
+      name: 'Fly & Spy',
+      desc: 'Ziet een vlucht ($10.000 minder contant) en zoekt die speler meteen op de open spion-tab',
+      default: false,
+      menus: [{ label: 'Testen', build: buildMenu }],
+      start() {
+        if (/\/list\.php$/i.test(location.pathname)) { scan(); scanIv = setInterval(scan, SCAN_MS); }
+        if (spiegelForm()) {
+          vernieuwToken();
+          tokenIv = setInterval(vernieuwToken, TOKEN_MS);
+          lid = GM_addValueChangeListener(KEY_REQ, opVerzoek);
+        }
+      },
+      stop() {
+        if (scanIv) { clearInterval(scanIv); scanIv = null; }
+        if (tokenIv) { clearInterval(tokenIv); tokenIv = null; }
+        if (lid !== null) { GM_removeValueChangeListener(lid); lid = null; }
+      }
+    };
+  })();
+
+  const MODULES = [spyModule, jtrModule, detsModule, ghostModule, huurModule, duikTellerModule, aandelenModule, onlineHuntModule, flySpyModule];
 
   /* =====================================================
      STATUS
@@ -2519,7 +2694,7 @@ function applyAll() {
   const CATS = [
     { id: 'duiken',   naam: 'Duiken',   mods: ['duikteller', 'ghost'] },
     { id: 'hunten',   naam: 'Hunten',   mods: ['onlinehunt'] },
-    { id: 'killen',   naam: 'Killen',   mods: ['dets', 'spy'] },
+    { id: 'killen',   naam: 'Killen',   mods: ['dets', 'spy', 'flyspy'] },
     { id: 'other',    naam: 'Other',    mods: ['huur'] },
     { id: 'rippen',   naam: 'Rippen',   mods: ['jtr'] },
     { id: 'settings', naam: 'Settings', mods: [], settings: true }
