@@ -1,5 +1,8 @@
 # List of all updates, newest at the top
 
+## Version 0.9
+- Added Detective-wachtrij
+
 ## Version 0.8
 - Fixed Online Hunt
 - Added fly times to Online Hunt
