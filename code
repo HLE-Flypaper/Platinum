@@ -2482,38 +2482,42 @@ const duikTellerModule = (() => {
     };
 
     /* ---------- Ledenlijst: daling van precies $10.000 = vlucht ---------- */
-    function scan() {
-      const kop = document.querySelector('table.list-table thead');
-      if (!kop || !/contant/i.test(kop.textContent)) return;
-      const rows = document.querySelectorAll('table.list-table tbody tr');
-      if (!rows.length) return;
-
-      const snap = GM_getValue(KEY_SNAP, {}) || {};
-      const nu = Date.now();
-      let dirty = false;
-
-      rows.forEach(tr => {
-        if (tr.classList.contains('current-user')) return;
-        const link = tr.querySelector('a[href*="profile.php?x="]');
-        const cashTd = tr.children[2];
-        if (!link || !cashTd) return;
-        let naam;
-        try { naam = new URL(link.href, location.href).searchParams.get('x'); } catch (e) { return; }
-        if (!naam) return;
-        const cash = parseCash(cashTd);
-        if (cash === null) return;
-
-        const key = naam.toLowerCase();
-        const prev = snap[key];
-        if (prev && nu - prev.t <= MAX_GAP && prev.c - cash === FLY_KOSTEN) {
-          GM_setValue(KEY_REQ, { naam, t: nu, id: key + '|' + nu });
-          console.log('[flyspy] vlucht gezien:', naam, '→ zoeken');
+    /* ---------- Profielpagina: daling van precies $10.000 = vlucht ---------- */
+    function leesContantProfiel() {
+      for (const rij of document.querySelectorAll('.pf-rij')) {
+        const l = rij.querySelector('.pf-l');
+        if (l && l.textContent.trim() === 'Contant') {
+          const w = rij.querySelector('.pf-w');
+          const s = w ? w.textContent.replace(/[^0-9]/g, '') : '';
+          return s ? Number(s) : null;
         }
-        if (!prev || prev.c !== cash || nu - prev.t > 2000) { snap[key] = { c: cash, t: nu }; dirty = true; }
-      });
+      }
+      return null;
+    }
 
-      for (const k in snap) if (nu - snap[k].t > 600000) { delete snap[k]; dirty = true; }
-      if (dirty) GM_setValue(KEY_SNAP, snap);
+    function scan() {
+      const naam = (new URLSearchParams(location.search).get('x') || '').trim();
+      if (!naam) return;
+      const cash = leesContantProfiel();
+      if (cash === null) return;
+
+      const key = naam.toLowerCase();
+      const nu = Date.now();
+      const snap = GM_getValue(KEY_SNAP, {}) || {};
+      const prev = snap[key];
+
+      if (prev && nu - prev.t <= MAX_GAP && prev.c - cash === FLY_KOSTEN) {
+        GM_setValue(KEY_REQ, { naam, t: nu, id: key + '|' + nu });
+        console.log('[flyspy] vlucht gezien:', naam, '→ zoeken');
+      }
+      if (!prev || prev.c !== cash) {
+        snap[key] = { c: cash, t: nu };
+        for (const k in snap) if (nu - snap[k].t > 600000) delete snap[k];
+        GM_setValue(KEY_SNAP, snap);
+      } else if (nu - prev.t > 2000) {
+        prev.t = nu;                       // waarde ongewijzigd: tijdstip bijwerken
+        GM_setValue(KEY_SNAP, snap);
+      }
     }
 
     /* ---------- Spion-tab: invullen en meteen op "Zoek!" drukken ---------- */
@@ -2584,7 +2588,7 @@ const duikTellerModule = (() => {
       menus: [{ label: 'Testen', build: buildMenu }],
       start() {
         console.log('[flyspy] gestart op', location.pathname);
-        if (/\/list\.php$/i.test(location.pathname)) { scan(); scanIv = setInterval(scan, SCAN_MS); }
+        if (/\/profile\.php$/i.test(location.pathname)) { scan(); scanIv = setInterval(scan, SCAN_MS); }
         if (spiegelForm()) { vernieuwToken(); tokenIv = setInterval(vernieuwToken, TOKEN_MS); }
         lid = GM_addValueChangeListener(KEY_REQ, opVerzoek);
       },
