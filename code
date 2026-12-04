@@ -2252,9 +2252,9 @@ const duikTellerModule = (() => {
         ? 'Fly: Geen gedetecteerd.'
         : `Fly: ${((detT - flyT) / 1000).toFixed(1).replace('.', ',')} seconden voor de duik (om ${klokMs(flyT - TIJD_CORRECTIE_MS)})${flyGelijk ? ' (zelfde meting)' : ''}`;
       const regels = [
-        `🕵️ **${naam}** is ${uren} uur ondergedoken (tot ${klok(nu + uren * 3600000)})`,
-        `⏱ Duik gedetecteerd om ${klokMs(gezien)}`,
-        `Contant: $${punten(prevC)} → $${punten(cash)} (-$${punten(diff)})`,
+        `🕵️ **${naam}** ondergedoken tot ${klok(nu + uren * 3600000)}`,
+        `⏱ Detectie milliseconde ${String(gezien % 1000).padStart(3, '0')}`,
+        `-$${punten(diff)}`,
         flyRegel
       ];
       if (diff <= 4000) regels.push('⚠ Dit bedrag kan ook een beveiliging zijn.');
