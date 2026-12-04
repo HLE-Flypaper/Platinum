@@ -48,5 +48,5 @@ Zodat je precies goed vliegt en duikt
 ### Event melding
 Zodat je er geen mist tijdens domi 
 
-### Dets zetter
-Scheelt weer moeite
+### Rename features and descriptions
+So it's easier to read and understand
