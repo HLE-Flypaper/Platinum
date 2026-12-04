@@ -2936,7 +2936,7 @@ function applyAll() {
   const CATS = [
     { id: 'duiken',   naam: 'Duiken',   mods: ['duikteller', 'ghost'] },
     { id: 'hunten',   naam: 'Hunten',   mods: ['onlinehunt'] },
-    { id: 'killen',   naam: 'Killen',   mods: ['dets', 'dethire' 'spy', 'flyspy'] },
+    { id: 'killen',   naam: 'Killen',   mods: ['dets', 'dethire', 'spy', 'flyspy'] },
     { id: 'other',    naam: 'Other',    mods: ['huur'] },
     { id: 'rippen',   naam: 'Rippen',   mods: ['jtr'] },
     { id: 'settings', naam: 'Settings', mods: [], settings: true }
