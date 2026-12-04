@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Mafiaway - Platinum
 // @namespace    mafiaway-platinum
-// @version      0.7
+// @version      0.8
 // @description  Eens zien wie er daadwerkelijk de beste is.
 // @match        *://www.mafiaway.nl/*
 // @match        *://mafiaway.nl/*
