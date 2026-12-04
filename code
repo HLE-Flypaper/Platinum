@@ -2588,8 +2588,7 @@ const duikTellerModule = (() => {
         if (spiegelForm()) { vernieuwToken(); tokenIv = setInterval(vernieuwToken, TOKEN_MS); }
         lid = GM_addValueChangeListener(KEY_REQ, opVerzoek);
       },
-        }
-      },
+
       stop() {
         if (scanIv) { clearInterval(scanIv); scanIv = null; }
         if (tokenIv) { clearInterval(tokenIv); tokenIv = null; }
