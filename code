@@ -2556,35 +2556,11 @@ const duikTellerModule = (() => {
       zoek(v.naam);
     }
 
-    /* ---------- Submenu: handmatig testen ---------- */
-    function buildMenu(c) {
-      c.innerHTML = `
-        <label class="tk-veld">Test: speler zoeken op de open spion-tab
-          <input type="text" class="tk-in" data-f="naam" data-nodraft="1" autocomplete="off" spellcheck="false">
-        </label>
-        <div class="tk-sub-rij">
-          <button type="button" class="tk-btn" data-f="go">Zoek nu</button>
-          <span class="tk-msg" data-f="msg"></span>
-        </div>
-        <div class="tk-hint">Zodra er op de ledenlijst een daling van precies $10.000 wordt gezien (een vlucht), wordt die speler meteen gezocht op de spion-tab die al open staat. Elke zoekopdracht kost $5.000.</div>`;
-      const q = f => c.querySelector(`[data-f="${f}"]`);
-      const go = () => {
-        const naam = q('naam').value.trim();
-        const m = q('msg');
-        if (!naam) { m.textContent = 'Vul een naam in'; m.style.color = '#f55'; return; }
-        GM_setValue(KEY_REQ, { naam, t: Date.now(), id: 'test|' + Date.now() });
-        m.textContent = 'Verzonden naar spion-tab'; m.style.color = '#0f0';
-      };
-      q('go').addEventListener('click', go);
-      q('naam').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
-    }
-
     return {
       id: 'flyspy',
       name: 'Fly & Spy',
       desc: 'Ziet een vlucht ($10.000 minder contant) en zoekt die speler meteen op de open spion-tab',
       default: false,
-      menus: [{ label: 'Testen', build: buildMenu }],
       start() {
         console.log('[flyspy] gestart op', location.pathname);
         if (/\/profile\.php$/i.test(location.pathname)) { scan(); scanIv = setInterval(scan, SCAN_MS); }
