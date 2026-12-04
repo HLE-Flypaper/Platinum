@@ -2077,6 +2077,9 @@ const duikTellerModule = (() => {
     const WAARSCHUW_MIN_CONTANT = 3000000000000;   // waarschuwing bij een onderduik met meer contant dan dit
     const KEY_DUIKEN = 'ohDuiken';       // { [naam in kleine letters]: { naam, ends: [eindtijden in ms] } }
     const PROFIEL_TOP = 90;              // afstand van de bovenkant in px (onder de topbalk); pas aan als het overlapt
+    const FLY_KOSTEN = 10000;            // een vlucht kost precies dit bedrag
+    const FLY_VENSTER_MS = 120000;       // een vlucht telt mee als hij binnen zoveel ms vóór de duik was
+    const KEY_FLY = 'ohFly';             // { [naam in kleine letters]: [tijdstippen in ms] }
 
     let scanIv = null, flushIv = null, flushing = false;
 
@@ -2169,6 +2172,21 @@ const duikTellerModule = (() => {
       GM_setValue(KEY_DUIKEN, alle);
     }
 
+    function opslaanFly(key, t) {
+      const alle = GM_getValue(KEY_FLY, {}) || {};
+      for (const k in alle) {
+        alle[k] = arr(alle[k]).filter(x => t - x < 600000);   // ouder dan 10 min weggooien
+        if (!alle[k].length) delete alle[k];
+      }
+      (alle[key] = arr(alle[key])).push(t);
+      GM_setValue(KEY_FLY, alle);
+    }
+
+    /* Laatste vlucht van deze speler binnen het venster vóór de duik, of null */
+    function laatsteFly(key, detT) {
+      const l = arr((GM_getValue(KEY_FLY, {}) || {})[key]).filter(x => x < detT && detT - x <= FLY_VENSTER_MS);
+      return l.length ? Math.max(...l) : null;
+    }
     /* HH:MM:SS (of HH:MM) -> eerstvolgende moment met die lokale kloktijd (vandaag, of morgen als het al geweest is) */
     function parseTijd(str) {
       const m = /^\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$/.exec(str || '');
@@ -2181,7 +2199,7 @@ const duikTellerModule = (() => {
       return d.getTime();
     }
 
-    function melden(naam, prevC, cash, uren, tf, prevT, detT) {
+    function melden(naam, prevC, cash, uren, tf, prevT, detT, flyGelijk) {
       const nu = detT;
       const gezien = detT - TIJD_CORRECTIE_MS;
       const id = naam.toLowerCase() + '|' + prevC + '>' + cash;
@@ -2193,13 +2211,16 @@ const duikTellerModule = (() => {
       opslaanDuik(naam, gezien + uren * 3600000);
 
       const diff = prevC - cash;
+      const flyT = flyGelijk ? detT : laatsteFly(naam.toLowerCase(), detT);
+      const flyRegel = flyT === null
+        ? 'Fly: Geen gedetecteerd.'
+        : `Fly: ${((detT - flyT) / 1000).toFixed(1).replace('.', ',')} seconden voor de duik (om ${klokMs(flyT - TIJD_CORRECTIE_MS)})${flyGelijk ? ' (zelfde meting)' : ''}`;
       const regels = [
         `🕵️ **${naam}** is ${uren} uur ondergedoken (tot ${klok(nu + uren * 3600000)})`,
-        `⏱ Gezien om ${klokMs(gezien)}`,
+        `⏱ Duik gedetecteerd om ${klokMs(gezien)}`,
         `Contant: $${punten(prevC)} → $${punten(cash)} (-$${punten(diff)})`,
-        `Familie: ${tf.fam ? `${tf.fam} (${punten(tf.aand || 0)} aandelen)` : 'geen of onbekend'} · $${punten(tf.perUur)} per uur`
+        flyRegel
       ];
-      if (!tf.fam) regels.push('⚠ Familie onbekend: het tarief kan afwijken.');
       if (diff <= 4000) regels.push('⚠ Dit bedrag kan ook een beveiliging zijn.');
       if (cash > WAARSCHUW_MIN_CONTANT) regels.push(`⚠ MONEYKILL! DEZE PERSOON DUIKT NET MET $${punten(cash)} CONTANT`);
 
@@ -2234,13 +2255,17 @@ const duikTellerModule = (() => {
 
         const key = naam.toLowerCase();
         const prev = snap[key];
-        if (prev && prev.c > cash) console.log('[hunting] daling', naam, prev.c - cash, 'tarief', tarief(naam).perUur);
         if (prev && nu - prev.t <= MAX_GAP && prev.c > cash) {
           const diff = prev.c - cash;
-          const tf = tarief(naam);   // alleen opzoeken als het geld echt is gedaald
-          if (diff % tf.perUur === 0) {
-            const uren = diff / tf.perUur;
-            if (uren >= 1 && uren <= MAX_UREN) melden(naam, prev.c, cash, uren, tf, Math.max(prev.t, vorigeScan), nu);
+          const tf = tarief(naam);
+          const meting = Math.max(prev.t, vorigeScan);
+          if (diff === FLY_KOSTEN) {
+            opslaanFly(key, nu);   // alleen een vlucht
+          } else if (diff % tf.perUur === 0 && diff / tf.perUur >= 1 && diff / tf.perUur <= MAX_UREN) {
+            melden(naam, prev.c, cash, diff / tf.perUur, tf, meting, nu, false);   // alleen een duik
+          } else if (diff > FLY_KOSTEN && (diff - FLY_KOSTEN) % tf.perUur === 0) {
+            const uren = (diff - FLY_KOSTEN) / tf.perUur;
+            if (uren >= 1 && uren <= MAX_UREN) melden(naam, prev.c, cash, uren, tf, meting, nu, true);   // vlucht + duik tegelijk
           }
         }
         if (!prev || prev.c !== cash || nu - prev.t > 2000) { snap[key] = { c: cash, t: nu }; dirty = true; }
