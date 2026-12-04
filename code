@@ -2544,9 +2544,10 @@ const duikTellerModule = (() => {
     }
 
     function opVerzoek(n, o, v) {
+      console.log('[flyspy] verzoek ontvangen', v);
       if (!v || !v.id || v.id === laatsteId) return;
-      if (Date.now() - v.t > MAX_AGE_MS) return;
-      if (!spiegelForm()) return;        // alleen de tab met het spion-formulier handelt dit af
+      if (Date.now() - v.t > MAX_AGE_MS) return console.log('[flyspy] verzoek te oud');
+      if (!spiegelForm()) return console.log('[flyspy] geen zoekformulier op deze pagina');
       laatsteId = v.id;
       console.log('[flyspy] zoeken op', v.naam);
       zoek(v.naam);
@@ -2582,11 +2583,11 @@ const duikTellerModule = (() => {
       default: false,
       menus: [{ label: 'Testen', build: buildMenu }],
       start() {
+        console.log('[flyspy] gestart op', location.pathname);
         if (/\/list\.php$/i.test(location.pathname)) { scan(); scanIv = setInterval(scan, SCAN_MS); }
-        if (spiegelForm()) {
-          vernieuwToken();
-          tokenIv = setInterval(vernieuwToken, TOKEN_MS);
-          lid = GM_addValueChangeListener(KEY_REQ, opVerzoek);
+        if (spiegelForm()) { vernieuwToken(); tokenIv = setInterval(vernieuwToken, TOKEN_MS); }
+        lid = GM_addValueChangeListener(KEY_REQ, opVerzoek);
+      },
         }
       },
       stop() {
