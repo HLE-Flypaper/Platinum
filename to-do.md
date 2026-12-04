@@ -2,6 +2,7 @@
 
 Small list of potential features
 
+### Fly detectore op hunts
 ### Profielhunt
 Much easier, but still the issue of familie aandelen
 not working properly
