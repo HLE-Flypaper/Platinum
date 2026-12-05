@@ -30,9 +30,6 @@ Bij refresh van online leden/leden lijst automatisch hoge, nieuwe bedragen rippe
 ### Bv-race detector
 Zodat er lekker veel huilende mensen in de pms komen
 
-### Screenshot prevention
-Zodat mensen niet zien wat er gaande is als er een screenshot gemaakt wordt
-
 ### Vliegduik
 Zodat je precies goed vliegt en duikt
 
