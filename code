@@ -837,7 +837,8 @@
     let frEl = null, knopEl = null, posTimer = null, keyHandler = null;
     let klaar = false, wil = false, gedaan = false;
 
-    const loadSet = () => Object.assign({ bedrag: '' }, GM_getValue(KEY_SET, {}) || {});
+    const loadSet = () => Object.assign({ bedrag: '', doel: 'fam' }, GM_getValue(KEY_SET, {}) || {});
+    const frameUrl = () => location.origin + (loadSet().doel === 'slot' ? '/slot.php' : '/bank.php');
 
     function leesPending() {
       try {
@@ -853,16 +854,27 @@
       let d;
       try { d = frEl && frEl.contentDocument; } catch (e) { return null; }
       if (!d) return null;
-      const form = d.querySelector('form[data-bnk-over]');
-      if (!form) return null;
-      const radio = form.querySelector('input[name="waarheen"][value="fam"]');
-      const inBedrag = form.querySelector('[name="amount_send"]');
-      const knop = form.querySelector('button[name="verstuur"]');
-      if (!radio || !inBedrag || !knop) return null;
-      radio.click();
-      inBedrag.value = (loadSet().bedrag || '').trim();
-      inBedrag.dispatchEvent(new Event('input', { bubbles: true }));
-      inBedrag.dispatchEvent(new Event('change', { bubbles: true }));
+      const set = loadSet();
+      const bedrag = (set.bedrag || '').trim();
+
+      let form, invoer, knop;
+      if (set.doel === 'slot') {
+        form = d.getElementById('sltForm');
+        invoer = d.getElementById('sltInzet');
+        knop = d.getElementById('sltSpin');
+        if (!form || !invoer || !knop) return null;
+      } else {
+        form = d.querySelector('form[data-bnk-over]');
+        if (!form) return null;
+        const radio = form.querySelector('input[name="waarheen"][value="fam"]');
+        invoer = form.querySelector('[name="amount_send"]');
+        knop = form.querySelector('button[name="verstuur"]');
+        if (!radio || !invoer || !knop) return null;
+        radio.click();
+      }
+      invoer.value = bedrag;
+      invoer.dispatchEvent(new Event('input', { bubbles: true }));
+      invoer.dispatchEvent(new Event('change', { bubbles: true }));
       return { form, knop };
     }
 
@@ -876,7 +888,7 @@
         klaar = !!vulFrame();
         if (klaar && wil) stuur();
       });
-      frEl.src = location.origin + '/bank.php';
+      frEl.src = frameUrl();
       document.body.appendChild(frEl);
     }
 
@@ -892,7 +904,7 @@
       gedaan = true;
       try { sessionStorage.removeItem(SS_PENDING); } catch (e) {}
       try { r.form.requestSubmit(r.knop); } catch (e) { r.knop.click(); }
-      knopEl.textContent = '✔ Verstuurd';
+      knopEl.textContent = loadSet().doel === 'slot' ? '✔ Gedraaid' : '✔ Verstuurd';
       setTimeout(opruimKnop, 3000);
     }
 
@@ -910,7 +922,7 @@
       knopEl = document.createElement('button');
       knopEl.type = 'button';
       knopEl.id = 'ghost-boek';
-      knopEl.textContent = '💸 Boek over';
+        knopEl.textContent = loadSet().doel === 'slot' ? '🎰 Speel' : '💸 Boek over';
       knopEl.style.cssText = 'position:fixed;z-index:2147483000;margin:0;box-sizing:border-box;' +
         'background:#0a0;color:#fff;border:2px solid #0f0;border-radius:6px;font:bold 14px sans-serif;cursor:pointer;';
       document.body.appendChild(knopEl);
@@ -980,20 +992,35 @@
     /* ---------- Submenu ---------- */
     function buildMenu(c) {
       c.innerHTML = `
-        <label class="tk-veld">Bedrag naar familie (bv. 250k, 2,5m, 1mld)
+        <label class="tk-veld">Versturen naar
+          <select class="tk-in" data-f="doel" data-nodraft="1">
+            <option value="fam">Familiebank (overboeken)</option>
+            <option value="slot">Fruitmachine (inzetten en spinnen)</option>
+          </select>
+        </label>
+        <label class="tk-veld">Bedrag (bv. 250k, 2,5m)
           <input type="text" class="tk-in" data-f="bedrag" data-nodraft="1" autocomplete="off" spellcheck="false">
         </label>
         <div class="tk-sub-rij">
           <span class="tk-msg" data-f="msg"></span>
         </div>
-        <div class="tk-hint">Na "Duik onder" verschijnt "Boek over" op dezelfde plek. Klik of druk Enter (Escape = weg). Let op: 10% transactiekosten.</div>`;
+        <div class="tk-hint">Na "Duik onder" verschijnt "Boek over" (of "Speel") op dezelfde plek. Klik of druk Enter (Escape = weg). Bank: 10% transactiekosten. Fruitmachine: het bedrag is je inzet voor één spin.</div>`;
       const inB = c.querySelector('[data-f="bedrag"]');
+      const selD = c.querySelector('[data-f="doel"]');
       const msg = c.querySelector('[data-f="msg"]');
-      inB.value = loadSet().bedrag;
-      inB.addEventListener('input', () => {
-        GM_setValue(KEY_SET, { bedrag: inB.value.trim() });
+      const s = loadSet();
+      inB.value = s.bedrag;
+      selD.value = s.doel;
+      const bewaar = () => {
+        GM_setValue(KEY_SET, Object.assign(loadSet(), { bedrag: inB.value.trim(), doel: selD.value }));
         msg.textContent = 'Opgeslagen';
         msg.style.color = '#0f0';
+      };
+      inB.addEventListener('input', bewaar);
+      selD.addEventListener('change', () => {
+        bewaar();
+        klaar = false;
+        if (frEl) frEl.src = frameUrl();
       });
     }
 
