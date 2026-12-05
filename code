@@ -30,7 +30,7 @@
      DISCORD-MELDING (Jack The Ripper) - HIER AANPASSEN
      ===================================================== */
   const DISCORD_WEBHOOK = 'https://discord.com/api/webhooks/1577729429826699286/2_Wxl4nDwjqEMNtFPSotY5MBw3wTx-0uKdJpRvSVCRJSJokB43sHbpeXmNImt6shwy00';
-  const MELDING_MIN_CONTANT = 1000000000000;   // 100.000.000.000 - drempel voor contant geld
+  const MELDING_MIN_CONTANT = 100000000000;   // 100.000.000.000 - drempel voor contant geld
   const MELDING_BIJ_SECONDEN = 30;          // melding zodra de countdown op dit aantal seconden staat
   const MELDING_NEGEER_VANAF = 3;           // spelers met zoveel countdowns (of meer) worden genegeerd
   const MELDING_ALLEEN_LAATSTE = false;     // true = alleen melden bij de laatste countdown van een speler
@@ -885,7 +885,7 @@
       frEl.setAttribute('data-ghost', '1');
       frEl.style.cssText = 'position:fixed;left:-9999px;top:0;width:1000px;height:900px;border:0;visibility:hidden;';
       frEl.addEventListener('load', () => {
-        if (gedaan) return;
+        if (gedaan && klaar) return;
         klaar = !!vulFrame();
         if (klaar && wil) stuur();
       });
@@ -907,6 +907,7 @@
       try { r.form.requestSubmit(r.knop); } catch (e) { r.knop.click(); }
       knopEl.textContent = loadSet().doel === 'slot' ? '✔ Gedraaid' : '✔ Verstuurd';
       setTimeout(opruimKnop, 3000);
+      setTimeout(() => { klaar = false; if (frEl) frEl.src = frameUrl(); }, 1500);   // verse pagina voor de volgende keer
     }
 
     function opruimKnop() {
@@ -2111,7 +2112,6 @@ const duikTellerModule = (() => {
     const pad = n => (n < 10 ? '0' : '') + n;
     const klok = ms => { const d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); };
     const klokMs = ms => klok(ms) + '.' + String(ms % 1000).padStart(3, '0');
-    const KEY_LAATSTE = 'ohLaatsteScan';   // tijdstip van de vorige scan, overleeft paginaverversingen
 
     const parseCash = td => {
       const c = td.cloneNode(true);
@@ -2256,7 +2256,7 @@ const duikTellerModule = (() => {
       return d.getTime();
     }
 
-    function melden(naam, prevC, cash, uren, tf, prevT, detT, flyGelijk) {
+    function melden(naam, prevC, cash, uren, tf, detT, flyGelijk) {
       const nu = detT;
       const gezien = detT - TIJD_CORRECTIE_MS;
       const id = naam.toLowerCase() + '|' + prevC + '>' + cash;
@@ -2298,7 +2298,6 @@ const duikTellerModule = (() => {
 
       const snap = GM_getValue(KEY_SNAP, {}) || {};
       const nu = Date.now();
-      const vorigeScan = GM_getValue(KEY_LAATSTE, 0);
       let dirty = false;
 
       rows.forEach(tr => {
@@ -2317,27 +2316,25 @@ const duikTellerModule = (() => {
         if (prev && nu - prev.t <= MAX_GAP && prev.c > cash) {
           const diff = prev.c - cash;
           const tf = tarief(naam);
-          const meting = Math.max(prev.t, vorigeScan);
           const uren1 = diff / tf.perUur;
           if (diff % tf.perUur === 0 && uren1 >= 1 && uren1 <= MAX_UREN) {
-            melden(naam, prev.c, cash, uren1, tf, meting, nu, false);   // duik (ook bij precies $10.000)
+            melden(naam, prev.c, cash, uren1, tf, nu, false);   // duik (ook bij precies $10.000)
           } else if (diff === FLY_KOSTEN) {
             opslaanFly(key, nu);                                        // $10.000 past niet bij het tarief: vlucht
           } else if (diff > FLY_KOSTEN && (diff - FLY_KOSTEN) % tf.perUur === 0) {
             const uren = (diff - FLY_KOSTEN) / tf.perUur;
-            if (uren >= 1 && uren <= MAX_UREN) melden(naam, prev.c, cash, uren, tf, meting, nu, true);   // vlucht + duik
+            if (uren >= 1 && uren <= MAX_UREN) melden(naam, prev.c, cash, uren, tf, nu, true);   // vlucht + duik
           }
         }
         if (!prev || prev.c !== cash || nu - prev.t > 2000) { snap[key] = { c: cash, t: nu }; dirty = true; }
       });
 
        for (const k in snap) if (nu - snap[k].t > 600000) { delete snap[k]; dirty = true; }
-       GM_setValue(KEY_LAATSTE, nu);
        if (dirty) GM_setValue(KEY_SNAP, snap);
     }
     /* ---------- Profielpagina: vak met de onderduik-eindtijden ---------- */
     let boxEl = null, boxIv = null;
-    let hIv = null;   // timer voor de lijst met handmatige tijden in het menu
+    let hIv = null, renderHandmatigRef = () => {};   // timer voor de lijst met handmatige tijden in het menu
 
     const duur = s => {
       const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
@@ -2403,7 +2400,7 @@ const duikTellerModule = (() => {
           <button type="button" class="tk-btn" data-f="hadd">Toevoegen</button>
           <span class="tk-msg" data-f="hmsg"></span>
         </div>
-        <div class="tk-lijst" data-f="hlijst"></div>
+        <div class="tk-lijst" data-f="hlijst"></div>;
       const q = f => c.querySelector(`[data-f="${f}"]`);
 
       const hNaam = q('hnaam'), hTijd = q('htijd'), hMsg = q('hmsg'), hLijst = q('hlijst');
@@ -2459,14 +2456,17 @@ const duikTellerModule = (() => {
       q('hadd').addEventListener('click', toevoegen);
       [hNaam, hTijd].forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') toevoegen(); }));
       renderHandmatig();
-      hIv = setInterval(renderHandmatig, 1000);
+ renderHandmatigRef = renderHandmatig;
     }
     return {
       id: 'onlinehunt',
       name: 'Online Leden Hunt',
       desc: 'Checkt voor onderduiken op Online Leden en geeft duiken door op Discord',
       default: false,
-      menus: [{ label: 'Handmatig Toevoegen', build: buildMenu }],
+      menus: [{ label: 'Handmatig Toevoegen', build: buildMenu, onToggle: open => {
+        if (hIv) { clearInterval(hIv); hIv = null; }
+        if (open) { renderHandmatigRef(); hIv = setInterval(renderHandmatigRef, 1000); }
+      } }],
       start() {
         if (/\/list\.php$/i.test(location.pathname)) { scan(); scanIv = setInterval(scan, SCAN_MS); }
         if (/\/profile\.php$/i.test(location.pathname)) startProfiel();
@@ -2493,14 +2493,6 @@ const duikTellerModule = (() => {
     let scanIv = null, tokenIv = null, lid = null;
     let laatsteId = '';
 
-    const parseCash = td => {
-      const c = td.cloneNode(true);
-      c.querySelectorAll('.jtr-timer').forEach(e => e.remove());
-      const s = c.textContent.replace(/[^0-9]/g, '');
-      return s ? Number(s) : null;
-    };
-
-    /* ---------- Ledenlijst: daling van precies $10.000 = vlucht ---------- */
     /* ---------- Profielpagina: daling van precies $10.000 = vlucht ---------- */
     function leesContantProfiel() {
       for (const rij of document.querySelectorAll('.pf-rij')) {
@@ -2620,9 +2612,10 @@ const duikTellerModule = (() => {
           headers: { 'Content-Type': 'application/json' },
           data: body === undefined ? undefined : JSON.stringify(body),
           timeout: 10000,
-          onload: r => (r.status >= 200 && r.status < 300)
-            ? ok(r.responseText ? JSON.parse(r.responseText) : null)
-            : fout(new Error('HTTP ' + r.status)),
+          onload: r => {
+            if (r.status < 200 || r.status >= 300) return fout(new Error('HTTP ' + r.status));
+            try { ok(r.responseText ? JSON.parse(r.responseText) : null); } catch (e) { fout(new Error('ongeldig antwoord')); }
+          },
           onerror: () => fout(new Error('netwerk')),
           ontimeout: () => fout(new Error('timeout'))
         });
