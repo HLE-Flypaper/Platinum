@@ -812,8 +812,8 @@
 
     return {
       id: 'dets',
-      name: 'Dets Checker',
-      desc: 'Opent kill-pagina\'s en kleurt/sluit ze op basis van de melding',
+      name: 'Kill Opener',
+      desc: 'Opent kill-pagina\'s en kleurt en sluit ze als iemand ondergedoken zit',
       default: false,
       menus: [{ label: 'Deze pagina openen', build: buildPaginaMenu }],
       start() {
@@ -1005,7 +1005,7 @@
         <div class="tk-sub-rij">
           <span class="tk-msg" data-f="msg"></span>
         </div>
-        <div class="tk-hint">Na "Duik onder" verschijnt "Boek over" (of "Speel") op dezelfde plek. Klik of druk Enter (Escape = weg). Bank: 10% transactiekosten. Fruitmachine: het bedrag is je inzet voor één spin.</div>`;
+        <div class="tk-hint">Na "Duik onder" verschijnt "Boek over" (of "Speel") op dezelfde plek. Klik of druk Enter (Escape = weg).</div>`;
       const inB = c.querySelector('[data-f="bedrag"]');
       const selD = c.querySelector('[data-f="doel"]');
       const msg = c.querySelector('[data-f="msg"]');
@@ -1028,7 +1028,7 @@
     return {
       id: 'ghost',
       name: 'Ghostduik',
-      desc: 'Duik onder = "Boek over" naar familie op dezelfde plek',
+      desc: 'Spam enter als je duikt om je duikbedrag te laten verdwijnen',
       default: false,
       runOn: /\/onderduiken\.php$/i,
       menus: [{ label: 'Ghostduik instellingen', build: buildMenu }],
@@ -1276,7 +1276,7 @@ const duikTellerModule = (() => {
   return {
     id: 'duikteller',
     name: 'Duik-countdown',
-    desc: 'Toont een grote 5-seconden countdown tot je weer kunt onderduiken',
+    desc: 'Grote countdown van 5 seconden tot je weer kunt onderduiken',
     default: false,
     runOn: /\/onderduiken\.php$/i,
     start() {
@@ -1872,7 +1872,6 @@ const duikTellerModule = (() => {
         <div class="tk-sub-rij">
           <button type="button" class="tk-btn" data-f="add">Toevoegen</button>
           <button type="button" class="tk-btn" data-f="nu">Nu controleren</button>
-          <button type="button" class="tk-btn" data-f="test">Testbericht</button>
           <span class="tk-msg" data-f="msg"></span>
         </div>
         <div class="tk-sub-rij" style="margin-top:6px">
@@ -1919,12 +1918,6 @@ const duikTellerModule = (() => {
         if (!loadFam().length) return melding('Geen families', false);
         GM_setValue(KEY_LAST, 0);
         melding('Wordt gecontroleerd...', true);
-      });
-      q('test').addEventListener('click', async () => {
-        const url = await haalWebhook(true);
-        if (!geldigeWebhook(url)) return melding('Geen webhook in database', false);
-        const ok = await stuur(url, 'Aandelen-tracker: testbericht');
-        melding(ok ? 'Verzonden' : 'Mislukt', ok);
       });
       q('sync').addEventListener('click', async () => {
         melding('Bezig...', true);
@@ -2064,11 +2057,11 @@ const duikTellerModule = (() => {
     return {
       id: 'aandelen',
       name: 'Aandelen-tracker',
-      desc: 'Houdt de aandelen van families bij (gedeeld) en meldt eerste keer + wijzigingen op Discord',
+      desc: 'Houdt aandelen van aangegeven families automatisch bij en meldt wijzigingen op Discord. Gebruik tijdens Online Leden Hunt.',
       default: false,
       api,
       menus: [
-        { label: 'Families', build: buildFamilies, onToggle: menuToggle },
+        { label: 'Automatische Aandelen Checks', build: buildFamilies, onToggle: menuToggle },
         { label: 'Geregistreerde families', build: buildGezien, onToggle: menuToggle }
       ],
       onMenuToggle(open) { if (!open) { openMenus = 0; stopMenuTimer(); } },
@@ -2400,7 +2393,7 @@ const duikTellerModule = (() => {
     /* ---------- Submenu ---------- */
     function buildMenu(c) {
       c.innerHTML = `
-        <label class="tk-veld">Onderduik handmatig toevoegen: gebruikersnaam
+        <label class="tk-veld">Gebruikersnaam
           <input type="text" class="tk-in" data-f="hnaam" autocomplete="off" spellcheck="false">
         </label>
         <label class="tk-veld">Einde onderduik (UU:MM:SS)
@@ -2411,7 +2404,6 @@ const duikTellerModule = (() => {
           <span class="tk-msg" data-f="hmsg"></span>
         </div>
         <div class="tk-lijst" data-f="hlijst"></div>
-        <div class="tk-hint">Vergelijkt het contant geld op de ledenlijst tussen twee metingen. Een daling gelijk aan uren × tarief (1 tot 10 uur) wordt gemeld. Tarief = max($1.000, aandelen van de familie × 10) per uur.</div>`;
       const q = f => c.querySelector(`[data-f="${f}"]`);
 
       const hNaam = q('hnaam'), hTijd = q('htijd'), hMsg = q('hmsg'), hLijst = q('hlijst');
@@ -2471,8 +2463,8 @@ const duikTellerModule = (() => {
     }
     return {
       id: 'onlinehunt',
-      name: 'Online Hunting',
-      desc: 'Meldt op Discord wie er onderduikt (daling in contant = uren × tarief van zijn familie)',
+      name: 'Online Leden Hunt',
+      desc: 'Checkt voor onderduiken op Online Leden en geeft duiken door op Discord',
       default: false,
       menus: [{ label: 'Handmatig Toevoegen', build: buildMenu }],
       start() {
@@ -2587,7 +2579,7 @@ const duikTellerModule = (() => {
     return {
       id: 'flyspy',
       name: 'Fly & Spy',
-      desc: 'Ziet een vlucht ($10.000 minder contant) en zoekt die speler meteen op de open spion-tab',
+      desc: 'Checkt voor fly (-$10.000 contant) en vuurt direct geopende spion-tab.',
       default: false,
       start() {
         console.log('[flyspy] gestart op', location.pathname);
@@ -2798,7 +2790,7 @@ const duikTellerModule = (() => {
         <div class="tk-msg" data-f="msg" style="margin-top:6px"></div>
         <div class="tk-hint" data-f="status"></div>
         <div class="tk-lijst" data-f="namen" style="max-height:130px;overflow-y:auto;"></div>
-        <div class="tk-hint">Op positie.php worden de namen die je doorbladert automatisch in de gedeelde database gezet, per positie. "Laad uit database" maakt daar jouw werklijst van. Op detective.php wordt na elke "Huur detectives" de volgende naam ingevuld. Let op de prijs per persoon.</div>`;
+         <div class="tk-hint">Op positie.php worden de namen die je doorbladert automatisch in de gedeelde database gezet, per positie. "Laad Namen" maakt daar jouw detslijst van. Op detective.php wordt na elke "Huur detectives" de volgende naam ingevuld.</div>`;
       const q = f => c.querySelector(`[data-f="${f}"]`);
       statusEl = q('status');
       namenEl = q('namen');
@@ -2827,10 +2819,10 @@ const duikTellerModule = (() => {
 
     return {
       id: 'dethire',
-      name: 'Detective-wachtrij',
-      desc: 'Slaat de spelerslijst op in de gedeelde database en vult na elke "Huur detectives" de volgende naam in',
+      name: 'Snelle Detectives',
+      desc: 'Ga voor gebruik door spelpositielijst heen. Vult na elke "Huur detectives" de volgende naam in.',
       default: false,
-      menus: [{ label: 'Lijst & teller', build: buildMenu }],
+      menus: [{ label: 'Wachtrij', build: buildMenu }],
       start() {
         if (/\/positie\.php$/i.test(location.pathname)) { bouwPaginaBox(); registreerPagina(); return; }
         if (!/\/detective\.php$/i.test(location.pathname)) return;
@@ -3270,7 +3262,7 @@ function applyAll() {
   const killRij = document.createElement('div');
   killRij.className = 'tk-rij tk-kill';
   const killLabel = document.createElement('div');
-  killLabel.innerHTML = 'Killswitch<small>Verwijdert de toolkit van de pagina</small>';
+  killLabel.innerHTML = 'Killswitch<small>Verwijdert de toolkit van de pagina, bijvoorbeeld als je een screenshot wil maken. Zet weer aan via het Tampermonkey-menu.</small>';
   const killKnop = document.createElement('button');
   killKnop.type = 'button';
   killKnop.className = 'tk-kill-knop';
