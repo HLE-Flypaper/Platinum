@@ -4,7 +4,7 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-|  0.9    | :white_check_mark: |
+|   0.9   | :white_check_mark: |
 | <0.8    | :x:                |
 
 ## Reporting a Vulnerability
