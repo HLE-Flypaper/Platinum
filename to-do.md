@@ -12,9 +12,6 @@ So you don't get ripped with tons of cash money
 ### Rank-up calculator
 So you don't waste unneccessary stuff to get to a higher rank
 
-### Snel duiken
-Weet niet of dit mogelijk is 
-
 ### Plattegrond recentheid checker
 Je weet maar nooit of dit is hoe het werkt
 
@@ -29,9 +26,6 @@ Zodat randoms niet zomaar de code kunnen gebruiken
 
 ### Quick Ripper
 Bij refresh van online leden/leden lijst automatisch hoge, nieuwe bedragen rippen.
-
-### Toevoegen Fruitmachine aan Ghostduik
-Zodat je ook in poker gewoon ghost kan duiken
 
 ### Bv-race detector
 Zodat er lekker veel huilende mensen in de pms komen
