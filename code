@@ -838,7 +838,8 @@
     let klaar = false, wil = false, gedaan = false;
 
     const loadSet = () => Object.assign({ bedrag: '', doel: 'fam' }, GM_getValue(KEY_SET, {}) || {});
-    const frameUrl = () => location.origin + (loadSet().doel === 'slot' ? '/slot.php' : '/bank.php');
+    const SLOT_PAD = '/casino/slot.php';
+    const frameUrl = () => location.origin + (loadSet().doel === 'slot' ? SLOT_PAD : '/bank.php'););
 
     function leesPending() {
       try {
