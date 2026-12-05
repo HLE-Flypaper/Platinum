@@ -2400,7 +2400,7 @@ const duikTellerModule = (() => {
           <button type="button" class="tk-btn" data-f="hadd">Toevoegen</button>
           <span class="tk-msg" data-f="hmsg"></span>
         </div>
-        <div class="tk-lijst" data-f="hlijst"></div>;
+        <div class="tk-lijst" data-f="hlijst"></div>`;
       const q = f => c.querySelector(`[data-f="${f}"]`);
 
       const hNaam = q('hnaam'), hTijd = q('htijd'), hMsg = q('hmsg'), hLijst = q('hlijst');
