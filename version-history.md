@@ -2,6 +2,7 @@
 
 ## Version 0.9
 - Added Detective-wachtrij
+- Added Fruitmachine to ghostduik
 
 ## Version 0.8
 - Fixed Online Hunt
